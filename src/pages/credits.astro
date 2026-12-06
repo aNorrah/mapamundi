@@ -1,0 +1,36 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Sources and Credits">
+  <main class="credits">
+    <p><a href={import.meta.env.BASE_URL}>← Back to the globe</a></p>
+    <h1>Sources &amp; credits</h1>
+    <p class="muted">This is a prototype built entirely from open data, plus sample stories for England and Afghanistan that are clearly marked as placeholders.</p>
+
+    <h2>Data</h2>
+    <ul>
+      <li><b>Laws:</b> World Bank, <a href="https://wbl.worldbank.org">Women, Business and the Law</a>, legal framework indicators (CC BY 4.0). The overall score shown is a simple average of the ten area scores. The UK is measured as a whole, not England separately.</li>
+      <li><b>Notable women:</b> <a href="https://www.wikidata.org">Wikidata</a> (CC0), queried through <a href="https://qlever.dev">QLever</a>. Women are placed by place of birth and assigned to the birthplace's country (the UK split into its four nations). For each country the map shows the 1,000 women with articles in the most Wikipedia languages; the total counts every woman born there with a mapped birthplace. Occupations, Persian names and Wikipedia links load live from Wikidata when you open a card.</li>
+      <li><b>Summaries:</b> Wikipedia (CC BY-SA 4.0), loaded live when you open a woman's card.</li>
+      <li><b>Portraits:</b> Wikimedia Commons. Each image's author and licence are on its file page, linked from the card.</li>
+      <li><b>Borders:</b> <a href="https://www.naturalearthdata.com">Natural Earth</a> (public domain).</li>
+      <li><b>Globe imagery:</b> NASA night-lights and topography textures, as packaged with <a href="https://github.com/vasturiano/three-globe">three-globe</a>.</li>
+    </ul>
+
+    <h2>Software</h2>
+    <ul>
+      <li><a href="https://globe.gl">Globe.gl</a> and <a href="https://threejs.org">three.js</a> (MIT)</li>
+      <li><a href="https://astro.build">Astro</a> (MIT)</li>
+    </ul>
+
+    <h2>Stories</h2>
+    <p>All stories in this prototype are <b>samples</b>: placeholders that show where and how real recorded testimonies would appear. None of them describe real people.</p>
+  </main>
+</Base>
+
+<style>
+  .credits { max-width: 680px; margin: 0 auto; padding: 48px 16px; height: 100vh; overflow-y: auto; }
+  h1 { font: 600 34px/1.1 var(--serif); }
+  h2 { font: 600 20px var(--serif); margin-top: 32px; }
+  li { margin-bottom: 10px; }
+</style>

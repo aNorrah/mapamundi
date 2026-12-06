@@ -1,0 +1,24 @@
+{
+  "name": "mapamundi-prototype",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "data": "tsx scripts/build-shapes.ts && tsx scripts/fetch-laws.ts && tsx scripts/fetch-women.ts",
+    "deploy": "bash scripts/deploy.sh"
+  },
+  "dependencies": {
+    "astro": "7.4.1",
+    "globe.gl": "2.46.2",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "7946.0.16",
+    "@types/node": "22.19.0",
+    "@types/three": "0.180.0",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

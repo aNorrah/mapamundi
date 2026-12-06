@@ -1,0 +1,48 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Mapamundi">
+  <div id="globe" aria-label="Interactive globe"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">Mapamundi</span>
+      <span class="badge">Prototype</span>
+    </div>
+    <div class="selection" id="selection" aria-live="polite" hidden></div>
+    <div class="layers" role="group" aria-label="Layers">
+      <label class="chip"><input type="checkbox" data-layer="laws" checked /> <span class="dot laws"></span>Laws</label>
+      <label class="chip"><input type="checkbox" data-layer="women" checked /> <span class="dot women"></span>Women</label>
+      <label class="chip"><input type="checkbox" data-layer="stories" checked /> <span class="dot stories"></span>Stories</label>
+    </div>
+  </header>
+
+  <section class="intro" id="intro">
+    <h1>The world, through women’s eyes</h1>
+    <p>Laws that limit women, women history remembers, and the voices it doesn’t. Every country has its laws and notable women; the first recorded stories come from <strong>England</strong> and <strong>Afghanistan</strong>. Click a country to select it; click a second to compare.</p>
+    <div class="intro-actions">
+      <button class="primary" data-select="ENG">Explore England</button>
+      <button class="primary" data-select="AFG">Explore Afghanistan</button>
+      <button class="ghost" data-select="ENG,AFG">Compare both</button>
+    </div>
+  </section>
+
+  <aside class="panel" id="panel" aria-live="polite" hidden>
+    <button class="close" id="panel-close" aria-label="Close panel">×</button>
+    <div id="panel-body"></div>
+  </aside>
+
+  <section class="legend" id="legend">
+    <div class="legend-title">Legal equality for women <span class="muted">(World Bank)</span></div>
+    <div class="legend-bar"></div>
+    <div class="legend-scale"><span>0%</span><span>50%</span><span>100%</span></div>
+  </section>
+
+  <footer class="credits-link"><a href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/credits`}>Sources &amp; credits</a></footer>
+
+  <div class="loading" id="loading">Loading the world…</div>
+
+  <script>
+    import '../scripts/app.ts';
+  </script>
+</Base>

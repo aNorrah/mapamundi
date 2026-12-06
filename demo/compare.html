@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Globe Comparison</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<style>
+  :root { --bg:#05070d; --fg:#e8e6f0; --muted:#8a87a0; --accent:#ff6fa8; --accent2:#ffc36f; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { padding:12px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; border-bottom:1px solid #1c1f2b; }
+  header h1 { font-size:16px; margin:0 12px 0 0; font-weight:600; }
+  button { background:#151827; color:var(--fg); border:1px solid #2a2e44; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); }
+  main { display:grid; grid-template-columns:1fr 1fr; flex:1; min-height:0; }
+  .pane { position:relative; overflow:hidden; border-right:1px solid #1c1f2b; }
+  .pane > .stage { position:absolute; inset:0; }
+  .tag { position:absolute; top:12px; left:12px; z-index:5; background:rgba(5,7,13,.75); padding:8px 12px; border-radius:6px; pointer-events:none; max-width:80%; }
+  .tag b { color:var(--accent); }
+  .tag small { color:var(--muted); display:block; }
+  @media (max-width: 760px) { main { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Globe.gl vs MapLibre — England &amp; Afghanistan</h1>
+  <button data-go="world">World</button>
+  <button data-go="england">England</button>
+  <button data-go="afghanistan">Afghanistan</button>
+  <button data-go="herat">Zoom: Herat</button>
+  <button id="spin">Pause spin</button>
+</header>
+<main>
+  <section class="pane">
+    <div class="tag"><b>Globe.gl</b> (three.js)<small>Night-Earth texture, 3D raised countries, animated arc, pulsing rings</small></div>
+    <div id="gl" class="stage"></div>
+  </section>
+  <section class="pane">
+    <div class="tag"><b>MapLibre GL</b> (globe projection)<small>Vector map tiles, zooms to street level, clustering built in</small></div>
+    <div id="ml" class="stage"></div>
+  </section>
+</main>
+
+<script src="https://unpkg.com/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script>
+const PILOT = ['GBR', 'AFG'];
+// Placeholder points (city centres), not real stories.
+const STORIES = [
+  { name:'London',        lat:51.507, lng:-0.128 },
+  { name:'Manchester',    lat:53.480, lng:-2.242 },
+  { name:'Bristol',       lat:51.454, lng:-2.588 },
+  { name:'Kabul',         lat:34.528, lng:69.172 },
+  { name:'Herat',         lat:34.348, lng:62.199 },
+  { name:'Mazar-i-Sharif',lat:36.709, lng:67.110 },
+];
+const VIEWS = {
+  world:       { lat:40, lng:30,  alt:2.5, zoom:1.2 },
+  england:     { lat:52.6, lng:-1.5, alt:0.35, zoom:5.5 },
+  afghanistan: { lat:34.0, lng:66.0, alt:0.45, zoom:5.2 },
+  herat:       { lat:34.348, lng:62.199, alt:0.05, zoom:12.5 },
+};
+const COUNTRIES_URL = 'https://globe.gl/example/datasets/ne_110m_admin_0_countries.geojson';
+const IMG = 'https://unpkg.com/three-globe@2.45.0/example/img/';
+let spinning = true;
+
+// ---------- Globe.gl ----------
+const glEl = document.getElementById('gl');
+const globe = new Globe(glEl)
+  .globeImageUrl(IMG + 'earth-night.jpg')
+  .bumpImageUrl(IMG + 'earth-topology.png')
+  .backgroundImageUrl(IMG + 'night-sky.png')
+  .atmosphereColor('#ff9ccb').atmosphereAltitude(0.2)
+  .pointOfView({ lat:VIEWS.world.lat, lng:VIEWS.world.lng, altitude:VIEWS.world.alt });
+globe.controls().autoRotate = true;
+globe.controls().autoRotateSpeed = 0.6;
+
+fetch(COUNTRIES_URL).then(r => r.json()).then(geo => {
+  const isPilot = f => PILOT.includes(f.properties.ISO_A3);
+  globe
+    .polygonsData(geo.features)
+    .polygonAltitude(f => isPilot(f) ? 0.04 : 0.005)
+    .polygonCapColor(f => isPilot(f) ? 'rgba(255,111,168,0.75)' : 'rgba(255,255,255,0.03)')
+    .polygonSideColor(f => isPilot(f) ? 'rgba(255,111,168,0.35)' : 'rgba(0,0,0,0)')
+    .polygonStrokeColor(() => 'rgba(255,255,255,0.15)')
+    .polygonLabel(f => `<b>${f.properties.ADMIN}</b>${isPilot(f) ? '<br>Pilot country' : ''}`)
+    .onPolygonClick(f => {
+      if (f.properties.ISO_A3 === 'GBR') go('england');
+      if (f.properties.ISO_A3 === 'AFG') go('afghanistan');
+    });
+});
+
+globe
+  .arcsData([{ startLat:51.507, startLng:-0.128, endLat:34.528, endLng:69.172 }])
+  .arcColor(() => ['#ff6fa8', '#ffc36f'])
+  .arcStroke(0.6).arcDashLength(0.4).arcDashGap(0.2).arcDashAnimateTime(2500)
+  .ringsData(STORIES).ringColor(() => t => `rgba(255,195,111,${1 - t})`)
+  .ringMaxRadius(2.5).ringPropagationSpeed(1.5).ringRepeatPeriod(1200)
+  .labelsData(STORIES).labelText('name').labelSize(0.5).labelDotRadius(0.3)
+  .labelColor(() => '#ffe2b8').labelResolution(2);
+
+new ResizeObserver(() => globe.width(glEl.clientWidth).height(glEl.clientHeight)).observe(glEl);
+
+// ---------- MapLibre ----------
+const map = new maplibregl.Map({
+  container: 'ml',
+  style: 'https://tiles.openfreemap.org/styles/dark',
+  center: [VIEWS.world.lng, VIEWS.world.lat],
+  zoom: VIEWS.world.zoom,
+  attributionControl: { compact: true },
+});
+map.on('style.load', () => {
+  map.setProjection({ type: 'globe' });
+  map.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] });
+  map.addSource('countries', { type:'geojson', data: COUNTRIES_URL });
+  map.addLayer({ id:'pilot-fill', type:'fill', source:'countries',
+    filter: ['in', ['get','ISO_A3'], ['literal', PILOT]],
+    paint: { 'fill-color':'#ff6fa8', 'fill-opacity':['interpolate',['linear'],['zoom'],3,0.45,8,0.08] } });
+  map.addLayer({ id:'pilot-line', type:'line', source:'countries',
+    filter: ['in', ['get','ISO_A3'], ['literal', PILOT]],
+    paint: { 'line-color':'#ff6fa8', 'line-width':1.5 } });
+  map.addSource('stories', { type:'geojson', data: {
+    type:'FeatureCollection',
+    features: STORIES.map(s => ({ type:'Feature', properties:{ name:s.name }, geometry:{ type:'Point', coordinates:[s.lng, s.lat] } })) } });
+  map.addLayer({ id:'stories', type:'circle', source:'stories',
+    paint: { 'circle-radius':6, 'circle-color':'#ffc36f', 'circle-stroke-color':'#fff', 'circle-stroke-width':1.5 } });
+  map.on('click', 'pilot-fill', e => {
+    const iso = e.features[0].properties.ISO_A3;
+    go(iso === 'GBR' ? 'england' : 'afghanistan');
+  });
+  spinMap();
+});
+
+function spinMap() {
+  if (!spinning || map.getZoom() > 3 || map.isMoving()) return;
+  const c = map.getCenter();
+  map.easeTo({ center: [c.lng + 6, c.lat], duration: 1000, easing: t => t });
+}
+map.on('moveend', spinMap);
+map.on('mousedown', () => { spinning = false; syncSpinBtn(); });
+
+// ---------- Shared controls ----------
+function go(key) {
+  const v = VIEWS[key];
+  spinning = key === 'world';
+  globe.controls().autoRotate = spinning;
+  syncSpinBtn();
+  globe.pointOfView({ lat:v.lat, lng:v.lng, altitude:v.alt }, 2000);
+  map.flyTo({ center:[v.lng, v.lat], zoom:v.zoom, duration:2500 });
+}
+function syncSpinBtn() { document.getElementById('spin').textContent = spinning ? 'Pause spin' : 'Resume spin'; }
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+document.getElementById('spin').onclick = () => {
+  spinning = !spinning;
+  globe.controls().autoRotate = spinning;
+  syncSpinBtn();
+  if (spinning) spinMap();
+};
+</script>
+</body>
+</html>
