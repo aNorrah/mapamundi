@@ -63,7 +63,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .intro.gone { opacity: 0; transform: translateY(12px); pointer-events: none; }
 .intro h1 { font: 600 28px/1.15 var(--serif); margin: 0 0 8px; }
-.intro p { margin: 0 0 16px; color: #cfc9dc; }
+.intro p { margin: 0 0 10px; color: #cfc9dc; }
+.intro p.intro-hint { margin-bottom: 16px; color: var(--text, #fff); font-weight: 500; }
 .intro-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 button.primary { background: var(--rose); color: #1a0710; border: 0; border-radius: 99px; padding: 8px 16px; font-weight: 600; }
 button.primary:hover { filter: brightness(1.1); }
