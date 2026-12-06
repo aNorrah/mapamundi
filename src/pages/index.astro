@@ -10,6 +10,11 @@ import Base from '../layouts/Base.astro';
       <span class="badge">Prototype</span>
     </div>
     <div class="selection" id="selection" aria-live="polite" hidden></div>
+    <div class="light-switch" role="group" aria-label="Lighting">
+      <button data-light="night" aria-pressed="true" title="City lights at night"><span aria-hidden="true">☾</span><span class="lbl">Night</span></button>
+      <button data-light="now" aria-pressed="false" title="Day and night as they are right now"><span aria-hidden="true">◐</span><span class="lbl">Now</span></button>
+      <button data-light="day" aria-pressed="false" title="Daylight everywhere"><span aria-hidden="true">☀</span><span class="lbl">Day</span></button>
+    </div>
     <div class="layers" role="group" aria-label="Layers">
       <label class="chip"><input type="checkbox" data-layer="laws" checked /> <span class="dot laws"></span>Laws</label>
       <label class="chip"><input type="checkbox" data-layer="women" checked /> <span class="dot women"></span>Women</label>

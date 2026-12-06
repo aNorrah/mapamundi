@@ -1,5 +1,6 @@
 import Globe from 'globe.gl';
-import { CanvasTexture, SRGBColorSpace, TextureLoader } from 'three';
+import { CanvasTexture } from 'three';
+import { createDaylight, type Light } from './daylight';
 
 // ---------------------------------------------------------------- types
 type Feature = { properties: { id: string; iso3: string; name: string; pilot: boolean }; geometry: any };
@@ -112,29 +113,26 @@ const nameOf = (id: string) => PILOT_NAMES[id] ?? featureById.get(id)?.propertie
 const el = $('#globe');
 const panel = $('#panel');
 const globe = new Globe(el, { animateIn: true })
-  .globeImageUrl(asset('textures/earth-night.jpg'))
-  .bumpImageUrl(asset('textures/earth-topology.png'))
   .backgroundImageUrl(asset('textures/night-sky.png'))
   .showAtmosphere(true)
   .atmosphereColor('#ff9ccb')
   .atmosphereAltitude(0.22)
   .pointOfView(VIEWS.world);
 
-// Start with the light 4K night map, then swap in NASA's 8K Black Marble once the globe is up,
-// where the graphics card can take it. Anisotropic filtering keeps it sharp near the horizon.
+// Surface: night lights, daylight, or the Earth lit as it is right now (see daylight.ts).
+const daylight = createDaylight({ renderer: globe.renderer(), getCoords: globe.getCoords.bind(globe), asset });
+globe.globeMaterial(daylight.material);
+const lightButtons = document.querySelectorAll<HTMLButtonElement>('[data-light]');
+function setLight(light: Light) {
+  daylight.setLight(light);
+  lightButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.light === light)));
+  try { localStorage.setItem('light', light); } catch {}
+}
+lightButtons.forEach(b => (b.onclick = () => setLight(b.dataset.light as Light)));
 {
-  const renderer = globe.renderer();
-  // Wait for the 4K map to land first, so it can't overwrite the 8K one.
-  if (renderer.capabilities.maxTextureSize >= 8192) (globe as any).onGlobeReady(() => {
-    new TextureLoader().load(asset('textures/earth-night-8k.jpg'), tex => {
-      tex.colorSpace = SRGBColorSpace;
-      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      const mat = globe.globeMaterial() as any;
-      mat.map?.dispose();
-      mat.map = tex;
-      mat.needsUpdate = true;
-    });
-  });
+  let saved: string | null = null;
+  try { saved = localStorage.getItem('light'); } catch {}
+  setLight(saved === 'now' || saved === 'day' ? saved : 'night');
 }
 
 const controls = globe.controls() as any;
