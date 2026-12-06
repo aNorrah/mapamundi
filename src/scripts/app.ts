@@ -82,6 +82,7 @@ const questionById = Object.fromEntries(laws.questions.map(q => [q.id, q]));
 
 const state = {
   laws: true, women: true, stories: true, spinning: true,
+  bright: false, // Day or Now: the surface is light, so overlays need more contrast
   hover: null as Feature | null,
   near: null as Woman | null,
   selected: [] as string[], // up to two country ids; two means "compare"
@@ -123,8 +124,14 @@ const globe = new Globe(el, { animateIn: true })
 const daylight = createDaylight({ renderer: globe.renderer(), getCoords: globe.getCoords.bind(globe), asset });
 globe.globeMaterial(daylight.material);
 const lightButtons = document.querySelectorAll<HTMLButtonElement>('[data-light]');
+let overlaysReady = false; // set once the country and dot layers exist
 function setLight(light: Light) {
   daylight.setLight(light);
+  state.bright = light !== 'night';
+  if (overlaysReady) {
+    globe.polygonsData(globe.polygonsData()); // re-evaluate colours
+    renderWomen();
+  }
   lightButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.light === light)));
   try { localStorage.setItem('light', light); } catch {}
 }
@@ -173,12 +180,13 @@ globe
     if (isSelected(f.properties.id)) return 'rgba(255,111,168,0.62)';
     const s = lawScore(f);
     const hot = f === state.hover;
-    if (state.laws && s !== undefined) return lawColor(s, hot ? 0.6 : 0.32);
+    // On the daylight map the colours need to be much more opaque to read at all.
+    if (state.laws && s !== undefined) return lawColor(s, state.bright ? (hot ? 0.85 : 0.62) : hot ? 0.6 : 0.32);
     return hot ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.02)';
   })
   .polygonSideColor((f: any) => (isSelected(f.properties.id) ? 'rgba(255,111,168,0.45)' : 'rgba(0,0,0,0)'))
   .polygonStrokeColor((f: any) =>
-    isSelected(f.properties.id) ? 'rgba(255,220,235,0.95)' : 'rgba(255,255,255,0.12)')
+    isSelected(f.properties.id) ? 'rgba(255,220,235,0.95)' : state.bright ? 'rgba(20,20,30,0.35)' : 'rgba(255,255,255,0.12)')
   .polygonsTransitionDuration(RAISE_MS)
   .polygonLabel((f: any) => countryTooltip(f))
   .onPolygonHover((f: any) => hoverCountry(f))
@@ -264,6 +272,21 @@ const glow = (alpha: number) => {
 };
 const brightDot = glow(1);
 const dimDot = glow(0.55);
+/** For the daylight map: a solid gold dot with a dark rim, so it stands out on land and sea. */
+const ringed = (core: number) => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(40,20,0,0.75)';
+  g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+  g.fillStyle = `rgba(255,205,120,${core})`;
+  g.beginPath(); g.arc(32, 32, 21, 0, Math.PI * 2); g.fill();
+  g.fillStyle = `rgba(255,240,200,${core})`;
+  g.beginPath(); g.arc(32, 32, 9, 0, Math.PI * 2); g.fill();
+  return new CanvasTexture(c);
+};
+const brightDotDay = ringed(1);
+const dimDotDay = ringed(0.95);
 type Dot = { lat: number; lng: number; area: string };
 const dotSets: (Dot[] & { area: string })[] = Object.entries(womenIndex.points).map(([area, flat]) => {
   const set = [] as unknown as Dot[] & { area: string };
@@ -277,8 +300,9 @@ function renderWomen() {
     .particleLat('lat')
     .particleLng('lng')
     .particleAltitude((d: any) => surface(d.area) + ALT.dots)
-    .particlesSize((set: any) => (isSelected(set.area) ? 7 : 3))
-    .particlesTexture((set: any) => (isSelected(set.area) ? brightDot : dimDot))
+    .particlesSize((set: any) => (isSelected(set.area) ? (state.bright ? 8 : 7) : state.bright ? 4 : 3))
+    .particlesTexture((set: any) =>
+      state.bright ? (isSelected(set.area) ? brightDotDay : dimDotDay) : isSelected(set.area) ? brightDot : dimDot)
     .particlesSizeAttenuation(false)
     .particlesColor(() => '#ffc36f')
     // A selected country's dots show the woman's own tooltip instead (see pointermove).
@@ -389,6 +413,7 @@ function renderLayers() {
 }
 
 renderLayers();
+overlaysReady = true;
 
 // ---------------------------------------------------------------- selection
 // Click a country to select it (pink, raised). Click a second to compare the two.
