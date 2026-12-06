@@ -62,6 +62,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   transition: opacity 0.6s, transform 0.6s;
 }
 .intro.gone { opacity: 0; transform: translateY(12px); pointer-events: none; }
+.intro-close { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border-radius: 50%; background: transparent; border: 1px solid var(--border); color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+.intro-close:hover { color: inherit; border-color: currentColor; }
+.intro h1 { padding-right: 28px; }
 .intro h1 { font: 600 28px/1.15 var(--serif); margin: 0 0 8px; }
 .intro p { margin: 0 0 10px; color: #cfc9dc; }
 .intro p.intro-hint { margin-bottom: 16px; color: var(--text, #fff); font-weight: 500; }

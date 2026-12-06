@@ -1,5 +1,5 @@
 import Globe from 'globe.gl';
-import { CanvasTexture } from 'three';
+import { CanvasTexture, SRGBColorSpace, TextureLoader } from 'three';
 
 // ---------------------------------------------------------------- types
 type Feature = { properties: { id: string; iso3: string; name: string; pilot: boolean }; geometry: any };
@@ -119,6 +119,23 @@ const globe = new Globe(el, { animateIn: true })
   .atmosphereColor('#ff9ccb')
   .atmosphereAltitude(0.22)
   .pointOfView(VIEWS.world);
+
+// Start with the light 4K night map, then swap in NASA's 8K Black Marble once the globe is up,
+// where the graphics card can take it. Anisotropic filtering keeps it sharp near the horizon.
+{
+  const renderer = globe.renderer();
+  // Wait for the 4K map to land first, so it can't overwrite the 8K one.
+  if (renderer.capabilities.maxTextureSize >= 8192) (globe as any).onGlobeReady(() => {
+    new TextureLoader().load(asset('textures/earth-night-8k.jpg'), tex => {
+      tex.colorSpace = SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const mat = globe.globeMaterial() as any;
+      mat.map?.dispose();
+      mat.map = tex;
+      mat.needsUpdate = true;
+    });
+  });
+}
 
 const controls = globe.controls() as any;
 controls.autoRotate = true;
@@ -414,7 +431,6 @@ function backToWorld() {
   closePanel();
   setSpin(true);
   globe.pointOfView(VIEWS.world, 1800);
-  $('#intro').classList.remove('gone');
 }
 
 const selectionBar = $('#selection');
@@ -429,6 +445,9 @@ selectionBar.addEventListener('click', e => {
   const id = (e.target as HTMLElement).closest('button')?.dataset.deselect;
   if (id) deselect(id);
 });
+
+// The intro is only for the first moments: once closed or once a country is opened, it stays gone.
+$('#intro-close').onclick = () => $('#intro').classList.add('gone');
 
 document.querySelectorAll<HTMLElement>('[data-select]').forEach(b => (b.onclick = () => {
   setSelection(b.dataset.select!.split(','));
