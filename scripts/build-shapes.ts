@@ -19,7 +19,8 @@ const features: any[] = [];
 
 for (const f of world.features) {
   const p = f.properties;
-  const iso3 = p.ISO_A3 !== '-99' ? p.ISO_A3 : p.ADM0_A3; // France/Norway are -99 in ISO_A3
+  // France/Norway are -99 in ISO_A3; Kosovo has no ISO code, and Wikidata uses XKS for it.
+  const iso3 = p.ADM0_A3 === 'KOS' ? 'XKS' : p.ISO_A3 !== '-99' ? p.ISO_A3 : p.ADM0_A3;
   if (iso3 === 'GBR' || iso3 === 'AFG' || iso3 === 'ATA') continue; // replaced below; Antarctica dropped
   features.push({
     type: 'Feature',
@@ -27,6 +28,34 @@ for (const f of world.features) {
     geometry: f.geometry,
   });
 }
+
+// Borders follow UN-recognised boundaries, not de facto control. Natural Earth's default
+// file draws Crimea inside Russia; UN General Assembly resolution 68/262 recognises it as
+// Ukraine, so its polygon moves back to Ukraine.
+const inCrimea = (poly: number[][][]) => {
+  const xs = poly[0].map(c => c[0]), ys = poly[0].map(c => c[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  return cx > 32 && cx < 37 && cy > 44 && cy < 46.5;
+};
+const rus = features.find(f => f.properties.id === 'RUS')!;
+const ukr = features.find(f => f.properties.id === 'UKR')!;
+const crimea = rus.geometry.coordinates.filter(inCrimea);
+if (crimea.length !== 1) throw new Error(`expected one Crimea polygon in Russia, found ${crimea.length}`);
+rus.geometry.coordinates = rus.geometry.coordinates.filter((p: any) => !inCrimea(p));
+const ukrPolys = ukr.geometry.type === 'Polygon' ? [ukr.geometry.coordinates] : ukr.geometry.coordinates;
+ukr.geometry = { type: 'MultiPolygon', coordinates: [...ukrPolys, ...crimea] };
+// Same rule for two breakaway areas Natural Earth draws as countries: Northern Cyprus is
+// recognised only by Turkey, and Somaliland by no UN member. Kosovo stays separate: about
+// half of UN members recognise it, and the World Bank reports it as its own economy.
+for (const [part, parent] of [['CYN', 'CYP'], ['SOL', 'SOM']]) {
+  const i = features.findIndex(f => f.properties.id === part);
+  const into = features.find(f => f.properties.id === parent)!;
+  if (i < 0 || !into) throw new Error(`missing ${part} or ${parent}`);
+  const polys = (g: any) => (g.type === 'Polygon' ? [g.coordinates] : g.coordinates);
+  into.geometry = { type: 'MultiPolygon', coordinates: [...polys(into.geometry), ...polys(features[i].geometry)] };
+  features.splice(i, 1);
+}
+writeJSON('crimea.geojson', { type: 'Feature', properties: { name: 'Crimea' }, geometry: { type: 'Polygon', coordinates: crimea[0] } });
 
 for (const f of units.features) {
   const p = f.properties;

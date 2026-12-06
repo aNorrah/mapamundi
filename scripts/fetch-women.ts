@@ -165,8 +165,15 @@ for (const f of countries.features) {
   for (const p of polys) for (const [x, y] of p[0]) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   bboxes.set(f.properties.id, [b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1]);
 }
+// Crimea is Ukraine on this map (see build-shapes.ts). Wikidata often gives Crimean places
+// Russia as their country too, so anyone born inside it is placed in Ukraine (~10 km slack).
+const CRIMEA = readJSON(join(OUT, 'crimea.geojson')).geometry;
+const inCrimea = (x: number, y: number) =>
+  [[0, 0], [0.1, 0], [-0.1, 0], [0, 0.1], [0, -0.1]].some(([dx, dy]) => inGeom(x + dx, y + dy, CRIMEA));
+
 /** Map feature for a birthplace: ISO code, except the UK which is split by nation. */
 function featureFor(iso: string, lng: number, lat: number) {
+  if ((iso === 'RUS' || iso === 'UKR') && inCrimea(lng, lat)) return 'UKR';
   const fid = iso === 'GBR' ? ukNation(lng, lat) : featureIds.has(iso) ? iso : null;
   const b = fid && bboxes.get(fid);
   return b && lng >= b[0] && lng <= b[2] && lat >= b[1] && lat <= b[3] ? fid : null;
