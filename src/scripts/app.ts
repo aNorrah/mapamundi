@@ -468,6 +468,17 @@ const lifespan = (w: Woman) => {
 };
 const commonsThumb = (file: string, w = 120) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}?width=${w}`;
 
+const pct = (v: number) => `${Math.round(v * 100)}% credit`;
+/** What a partial World Bank score means, for the questions where it is easy to misread. */
+const PART_NOTES: Record<string, string> = {
+  GD_WBL_PAR_LAW_MATLEAVE: 'Full credit needs at least 14 weeks of paid leave; shorter leave gets a share (12 weeks = 86%).',
+  GD_WBL_PAR_LAW_PATLEAVE: 'Credit grows with the number of paid weeks reserved for fathers.',
+  GD_WBL_PAR_LAW_MATBENE: 'Half credit means employers and the government share the cost.',
+  GD_WBL_PEN_LAW_PENSAGEEQ: 'Partial credit while a gap in retirement ages is being phased out.',
+};
+const partNote = (id: string) => (PART_NOTES[id] ? `<small class="part-note">${esc(PART_NOTES[id])}</small>` : '');
+const BASIS = 'The World Bank scores the laws that apply in each country’s main business city (for the United States, New York City), so state or regional laws elsewhere may differ.';
+
 function lawsSection(iso3: string, label: string) {
   const c = laws.countries[iso3];
   if (!c) return `<h3>Laws</h3><p class="note">No World Bank data for ${esc(label)}.</p>`;
@@ -477,7 +488,10 @@ function lawsSection(iso3: string, label: string) {
     .map(([id, v]) => ({ ...questionById[id], v }))
     .filter(q => q.text);
   const gapItems = gaps
-    .map(q => `<li class="${q.v > 0 ? 'partial' : ''}"><span class="area-tag">${esc(q.area)}${q.v > 0 ? ' · partly' : ''}</span>${esc(q.text.replace(/^The law /, 'The law does not fully ').replace(/^There is /, 'There is no ').replace(/^A woman can /, 'A woman cannot '))}</li>`)
+    .map(q => q.v > 0
+      // Partial credit: keep the statement as written and say how much credit it got.
+      ? `<li class="partial"><span class="area-tag">${esc(q.area)} · partly (${pct(q.v)})</span>${esc(q.text)}${partNote(q.id)}</li>`
+      : `<li><span class="area-tag">${esc(q.area)}</span>${esc(q.text.replace(/^The law /, 'The law does not ').replace(/^There is /, 'There is no ').replace(/^A woman can /, 'A woman cannot '))}</li>`)
     .join('');
   const shown = 6;
   const gapList = gaps.length
@@ -487,7 +501,7 @@ function lawsSection(iso3: string, label: string) {
   return `
     <h3>Laws · World Bank ${esc(c.year)}</h3>
     <div class="big-stat"><b style="color:${lawColor(c.score, 1)}">${c.score}%</b><span class="muted">legal equality score</span></div>
-    ${iso3 === 'GBR' && label === 'England' ? '<p class="note">The World Bank measures the United Kingdom as a whole, not England separately.</p>' : ''}
+    <p class="note">${iso3 === 'GBR' && label !== 'United Kingdom' ? `Figures for ${esc(label)} are the World Bank’s for the whole United Kingdom. ` : ''}${BASIS}</p>
     <div class="areas">${areas.map(([a, s]) => `<div class="area"><span>${esc(a)}</span><div class="area-bar"><i style="width:${s}%;background:${lawColor(s, 1)}"></i></div><span>${Math.round(s)}</span></div>`).join('')}</div>
     <h3>What the law does not guarantee (${gaps.length})</h3>
     ${gapList}`;
@@ -571,9 +585,9 @@ function openCompare(a: string, b: string) {
   const diffs = law[0] && law[1]
     ? laws.questions.filter(q => (law[0]!.answers[q.id] ?? null) !== (law[1]!.answers[q.id] ?? null))
     : [];
-  const mark = (v: number | undefined) => (v === undefined ? '–' : v >= 1 ? '<span class="yes">Yes</span>' : v > 0 ? '<span class="part">Partly</span>' : '<span class="no">No</span>');
+  const mark = (v: number | undefined) => (v === undefined ? '–' : v >= 1 ? '<span class="yes">Yes</span>' : v > 0 ? `<span class="part">Partly (${Math.round(v * 100)}%)</span>` : '<span class="no">No</span>');
   const diffList = diffs.length
-    ? `<ul class="diffs">${diffs.map(q => `<li><span class="area-tag">${esc(q.area)}</span>${esc(q.text)}<div class="diff-marks">${esc(names[0])}: ${mark(law[0]!.answers[q.id])} · ${esc(names[1])}: ${mark(law[1]!.answers[q.id])}</div></li>`).join('')}</ul>`
+    ? `<ul class="diffs">${diffs.map(q => `<li><span class="area-tag">${esc(q.area)}</span>${esc(q.text)}${[law[0]!.answers[q.id], law[1]!.answers[q.id]].some(v => v !== undefined && v > 0 && v < 1) ? partNote(q.id) : ''}<div class="diff-marks">${esc(names[0])}: ${mark(law[0]!.answers[q.id])} · ${esc(names[1])}: ${mark(law[1]!.answers[q.id])}</div></li>`).join('')}</ul>`
     : '<p class="note">Their laws match on every question the World Bank asks.</p>';
 
   showPanel(`
@@ -585,7 +599,7 @@ function openCompare(a: string, b: string) {
       ${row('Women on Wikidata', womenCount)}
       ${row('Stories', storyCount)}
     </div>
-    <p class="note">Women on Wikidata = all women born there with a mapped birthplace.${iso.includes('GBR') ? ' World Bank figures for England, Scotland, Wales and Northern Ireland are for the whole United Kingdom.' : ''}</p>
+    <p class="note">Women on Wikidata = all women born there with a mapped birthplace.${iso.includes('GBR') ? ' World Bank figures for England, Scotland, Wales and Northern Ireland are for the whole United Kingdom.' : ''} ${BASIS} “Partly” shows the share of credit the World Bank gives.</p>
     <h3>Laws by area</h3>
     <div class="cmp-areas">${areaRows}</div>
     <h3>Where the law differs (${diffs.length})</h3>
