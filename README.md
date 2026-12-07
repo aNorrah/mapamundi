@@ -13,6 +13,7 @@ A spinning globe of women's knowledge. Laws and notable women cover every countr
 ```bash
 npm install
 npm run dev          # http://localhost:4321
+npm run test:ux      # phone layout checks, in your installed Chrome
 ```
 
 ## Deploy

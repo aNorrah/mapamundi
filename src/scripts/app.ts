@@ -864,9 +864,49 @@ const body = $('#panel-body');
 $('#panel-close').onclick = backToWorld;
 document.addEventListener('keydown', e => e.key === 'Escape' && !panel.hidden && backToWorld());
 
+// On phones the panel is a bottom sheet with two heights: a peek that leaves most of the globe
+// free to tap, and full. The grip toggles it (tap, or swipe up/down); touching the globe or
+// scrolling back past the top of the panel returns it to the peek.
+const grip = $('#sheet-grip');
+const phone = () => matchMedia('(max-width: 760px)').matches;
+function setSheet(full: boolean) {
+  document.body.classList.toggle('sheet-full', full);
+  grip.setAttribute('aria-expanded', String(full));
+  grip.setAttribute('aria-label', t(full ? 'Show less' : 'Show more'));
+}
+const sheetFull = () => document.body.classList.contains('sheet-full');
+let gripY: number | null = null;
+grip.addEventListener('pointerdown', e => { gripY = e.clientY; grip.setPointerCapture(e.pointerId); });
+grip.addEventListener('pointerup', e => {
+  if (gripY === null) return;
+  const dy = e.clientY - gripY;
+  gripY = null;
+  setSheet(Math.abs(dy) < 8 ? !sheetFull() : dy < 0);
+});
+grip.addEventListener('pointercancel', () => (gripY = null));
+grip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(!sheetFull()); } });
+el.addEventListener('pointerdown', () => sheetFull() && setSheet(false));
+// Swiping up inside the peeking sheet opens it fully, as bottom sheets do.
+let touchY: number | null = null;
+panel.addEventListener('touchstart', e => (touchY = e.touches[0].clientY), { passive: true });
+panel.addEventListener('touchmove', e => {
+  if (touchY === null || !phone() || sheetFull()) return;
+  if (touchY - e.touches[0].clientY > 30) { setSheet(true); touchY = null; }
+}, { passive: true });
+
+// The top bar and the timeline change height with the language, the selection and the screen;
+// the layout below them follows their real size.
+const measure = (sel: string, prop: string) => {
+  const node = $(sel);
+  new ResizeObserver(() => document.documentElement.style.setProperty(prop, `${Math.round(node.getBoundingClientRect().height)}px`)).observe(node);
+};
+measure('.topbar', '--top-h');
+measure('#timeline', '--tl-h');
+
 /** Bumped whenever the panel's content is replaced, so late async results can tell. */
 let panelGen = 0;
 function showPanel(html: string, card: string | null = null) {
+  if (panel.hidden) setSheet(false);
   refreshLaw = null;
   state.card = card;
   panelGen++;
@@ -877,6 +917,7 @@ function showPanel(html: string, card: string | null = null) {
   $('#intro').classList.add('gone');
 }
 function closePanel() {
+  setSheet(false);
   panel.hidden = true;
   state.card = null;
   syncHash();

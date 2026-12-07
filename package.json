@@ -7,7 +7,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "data": "tsx scripts/build-shapes.ts && tsx scripts/fetch-laws.ts && tsx scripts/fetch-laws-history.ts && tsx scripts/fetch-suffrage.ts && tsx scripts/fetch-women.ts && tsx scripts/fetch-gaps.ts",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "bash scripts/deploy.sh",
+    "test:ux": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.1",
@@ -19,6 +20,7 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/geojson": "7946.0.16",
     "@types/node": "22.19.0",
     "@types/three": "0.180.0",

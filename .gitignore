@@ -4,3 +4,5 @@ dist/
 scripts/.cache/
 .DS_Store
 .claude/
+test-results/
+playwright-report/

@@ -114,7 +114,7 @@ button.ghost { background: none; border: 1px solid var(--border); border-radius:
 
 /* ---------- side panel ---------- */
 .panel {
-  position: fixed; top: 64px; right: 16px; bottom: 16px; z-index: 20; width: min(420px, calc(100vw - 32px));
+  position: fixed; top: max(64px, var(--top-h, 64px)); right: 16px; bottom: 16px; z-index: 20; width: min(420px, calc(100vw - 32px));
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   backdrop-filter: blur(10px); overflow-y: auto; padding: 22px 22px 28px;
   animation: slide-in 0.35s ease-out;
@@ -212,19 +212,59 @@ body.panel-open .legend { display: none; }
 .loading.done { opacity: 0; pointer-events: none; }
 
 /* ---------- small screens ---------- */
+/* Phones: the top bar keeps to two rows, the legend (with the Laws/Vote switch) sits above the
+   timeline, and the panel is a bottom sheet that peeks at about 40% of the screen, so the globe
+   stays big enough to pick a woman out of a country. --top-h and --tl-h are measured by app.ts. */
+.sheet-grip { display: none; }
 @media (max-width: 760px) {
-  .topbar { gap: 8px; padding: 10px 16px; }
-  .layers .chip { padding: 5px 9px; font-size: 13px; }
-  .light-switch button { padding: 3px 8px; }
+  .topbar { gap: 6px 8px; padding: 14px 10px 8px; }
+  .brand { gap: 6px; }
+  .brand-name { font-size: 19px; }
+  .badge { display: none; }
+  .selection { order: 3; width: 100%; gap: 6px; }
+  .sel-chip { padding: 2px 4px 2px 10px; font-size: 13px; }
+  .sel-chip button { width: 28px; height: 28px; }
+  .light-switch, .lang-switch { padding: 2px; }
+  .light-switch button, .lang-switch button { padding: 2px 8px; min-height: 30px; }
+  .light-switch button { padding: 2px 6px; min-width: 30px; justify-content: center; }
   .light-switch .lbl { display: none; }
-  .intro { left: 16px; right: 16px; bottom: 128px; max-width: none; }
-  .timeline { left: 8px; right: 8px; bottom: 8px; padding: 6px 10px 2px; }
+  .layers { order: 2; gap: 4px; }
+  .light-switch { order: 2; }
+  .layers .chip { gap: 5px; padding: 4px 8px; font-size: 13px; min-height: 32px; }
+  .tl-label { white-space: nowrap; }
+
+  .intro { left: 8px; right: 8px; bottom: calc(var(--tl-h, 110px) + 70px); max-width: none; padding: 16px 16px; max-height: calc(100dvh - var(--top-h, 90px) - var(--tl-h, 110px) - 80px); overflow-y: auto; }
+  .intro h1 { font-size: 21px; }
+  .intro p { font-size: 13.5px; }
+  .timeline { left: 8px; right: 8px; bottom: 8px; padding: 6px 12px 2px; }
   body.panel-open .timeline { display: none; }
-  .credits-link { bottom: 116px; }
-  .intro h1 { font-size: 22px; }
-  .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62vh; border-radius: var(--radius) var(--radius) 0 0; }
-  .legend { display: none; }
-  .credits-link { left: 16px; }
+
+  .legend {
+    left: 8px; right: 8px; bottom: calc(var(--tl-h, 110px) + 14px); width: auto;
+    display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center;
+    padding: 6px 10px; font-size: 11px; line-height: 1.3;
+  }
+  .legend .map-mode { grid-row: 1 / 4; margin: 0; }
+  .legend > :not(.map-mode) { grid-column: 2; }
+  .legend .map-mode button { min-height: 30px; padding: 2px 12px; }
+  .legend-title { margin: 0 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .legend-scale { margin-top: 1px; font-size: 10px; }
+  .credits-link { left: 12px; bottom: calc(var(--tl-h, 110px) + 72px); font-size: 11px; }
+  body:has(.intro:not(.gone)) .credits-link { display: none; }
+
+  .panel {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 42dvh; max-height: none;
+    border-radius: var(--radius) var(--radius) 0 0; padding: 0 18px 24px;
+    transition: height 0.25s ease-out; animation: sheet-in 0.3s ease-out; overscroll-behavior: contain;
+  }
+  body.sheet-full .panel { height: calc(100dvh - var(--top-h, 90px)); }
+  @keyframes sheet-in { from { transform: translateY(40px); opacity: 0; } }
+  .sheet-grip {
+    display: block; position: sticky; top: 0; z-index: 2; width: calc(100% + 36px); height: 30px; margin: 0 -18px 2px;
+    background: var(--surface-solid); border: 0; border-radius: var(--radius) var(--radius) 0 0; touch-action: none;
+  }
+  .sheet-grip i { display: block; width: 44px; height: 5px; margin: 0 auto; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
+  .panel .close { top: 32px; margin-top: 0; z-index: 3; }
 }
 
 /* ---------- timeline ---------- */
@@ -276,6 +316,7 @@ body.panel-open .timeline { right: calc(min(420px, 100vw - 32px) + 32px); }
 }
 .tl-law[hidden] { display: none; }
 .tl-law-label {
+  transform: translateX(calc((0.5 - var(--x, 0.5)) * 100%));
   font-size: 10.5px; font-weight: 600; white-space: nowrap; padding: 1px 6px; border-radius: 99px;
   background: var(--fg); color: #14121c;
 }
@@ -350,9 +391,11 @@ html[dir='rtl'] .sample-badge { margin-left: 0; margin-right: 6px; }
 html[dir='rtl'] .fix-list { padding-left: 0; padding-right: 18px; }
 html[dir='rtl'] .area span:last-child, html[dir='rtl'] .share-row span:last-child { text-align: left; }
 @media (max-width: 760px) {
-  html[dir='rtl'] .intro { left: 16px; right: 16px; }
+  html[dir='rtl'] .intro { left: 8px; right: 8px; }
   html[dir='rtl'] .panel { left: 0; right: 0; }
-  html[dir='rtl'] .credits-link { right: 16px; }
+  html[dir='rtl'] .legend { left: 8px; right: 8px; }
+  html[dir='rtl'] .credits-link { left: auto; right: 12px; }
+  html[dir='rtl'] .panel .close { margin: 0 0 0 -8px; }
 }
 
 /* ---------- the map's switch: equality in law, or the vote ---------- */

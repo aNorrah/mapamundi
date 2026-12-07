@@ -167,6 +167,8 @@ const DICT: Record<string, [string, string]> = {
   'Click another country to compare': ['برای مقایسه روی کشور دیگری کلیک کنید', 'د پرتلې لپاره پر بل هېواد کلیک وکړئ'],
   'vs': ['و', 'او'],
   'Close panel': ['بستن', 'وتړئ'],
+  'Show more': ['بیشتر', 'نور'],
+  'Show less': ['کمتر', 'لږ'],
   // country panel
   'Pilot area · first stories': ['منطقه آزمایشی · نخستین داستان‌ها', 'ازمېښتي سیمه · لومړۍ کیسې'],
   'legal equality in {y}': ['برابری حقوقی در {y}', 'په {y} کې حقوقي برابري'],

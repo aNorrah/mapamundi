@@ -162,6 +162,7 @@ export function createTimeline(root: HTMLElement, opts: {
     law.hidden = next === null;
     if (next !== null) {
       law.style.left = `${xOf(next) * 100}%`;
+      law.style.setProperty('--x', String(xOf(next))); // keeps the label inside the track at the ends
       lawLabel.textContent = markLabel(next);
       law.setAttribute('aria-valuenow', String(next));
     }
