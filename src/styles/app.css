@@ -10,8 +10,8 @@
   --teal: #5ee6c8;
   --red: #e8365f;
   --radius: 12px;
-  --serif: 'Fraunces', Georgia, serif;
-  --sans: 'Inter', system-ui, sans-serif;
+  --serif: 'Fraunces Variable', Georgia, serif;
+  --sans: 'Inter Variable', system-ui, sans-serif;
   color-scheme: dark;
 }
 
@@ -34,11 +34,46 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .topbar > * { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 8px; margin-right: auto; }
-.brand-name { font: 600 22px/1 var(--serif); letter-spacing: 0.01em; }
+.brand-name { font: 600 22px/1 var(--serif); letter-spacing: 0.01em; direction: ltr; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* The scribe's correction: a caret below the line between the words, "non" written above it in
+   rose ink, the way copyists inserted a missing word. The finished state is the default; the
+   animation only plays when the page adds .scribe on a first visit. */
+.brand-words { display: inline-flex; align-items: baseline; }
+.ins { position: relative; display: inline-block; width: 0.62em; height: 1em; }
+.caret { position: absolute; left: 50%; bottom: -0.32em; width: 0.5em; height: 0.42em; margin-left: -0.25em; overflow: visible; }
+.caret path { fill: none; stroke: var(--rose); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.non {
+  position: absolute; left: 50%; bottom: 0.62em; transform: translateX(-46%) rotate(-5deg);
+  font: 400 1.22em/1 'La Belle Aurore', 'Homemade Apple', cursive; color: var(--rose);
+  letter-spacing: 0.02em; white-space: nowrap; pointer-events: none;
+  clip-path: inset(-40% -20% -40% -10%);
+}
+.topbar { padding-top: 18px; } /* room for the "non" above the line */
+
+.brand-name.scribe-wait .ins { width: 0.27em; }
+.brand-name.scribe-wait .caret path { stroke-dashoffset: 1; }
+.brand-name.scribe-wait .non { clip-path: inset(-40% 110% -40% -10%); }
+.brand-name.scribe .ins { animation: scribe-gap 0.5s 0.5s cubic-bezier(0.3, 0, 0.2, 1) both; }
+.brand-name.scribe .caret path { animation: scribe-caret 0.45s 1.05s ease-out both; }
+.brand-name.scribe .non { animation: scribe-write 1.3s 1.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) both; }
+@keyframes scribe-gap { from { width: 0.27em; } to { width: 0.62em; } }
+@keyframes scribe-caret { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+/* Letter by letter, with the small pauses of a pen lifting between strokes. */
+@keyframes scribe-write {
+  0% { clip-path: inset(-40% 110% -40% -10%); }
+  30% { clip-path: inset(-40% 70% -40% -10%); }
+  38% { clip-path: inset(-40% 66% -40% -10%); }
+  62% { clip-path: inset(-40% 36% -40% -10%); }
+  70% { clip-path: inset(-40% 32% -40% -10%); }
+  100% { clip-path: inset(-40% -20% -40% -10%); }
+}
 .badge { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--rose); border: 1px solid var(--rose); border-radius: 99px; padding: 2px 8px; }
-.light-switch { display: flex; padding: 3px; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 99px; }
-.light-switch button { display: flex; align-items: center; gap: 5px; padding: 4px 11px; border: 0; border-radius: 99px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
-.light-switch button:hover { color: inherit; }
+.light-switch, .lang-switch { display: flex; padding: 3px; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 99px; }
+.light-switch button, .lang-switch button { display: flex; align-items: center; gap: 5px; padding: 4px 11px; border: 0; border-radius: 99px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.light-switch button:hover, .lang-switch button:hover { color: inherit; }
+.lang-switch button[aria-pressed='true'],
 .light-switch button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.14); color: inherit; }
 .layers { display: flex; gap: 6px; }
 .chip { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 99px; cursor: pointer; user-select: none; }
@@ -221,7 +256,11 @@ body.panel-open .timeline { right: calc(min(420px, 100vw - 32px) + 32px); }
 .tl-ticks { position: relative; height: 16px; color: var(--muted); font-size: 10.5px; }
 .tl-ticks span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
 .tl-ticks span::before { content: ''; position: absolute; left: 50%; top: -4px; height: 3px; border-left: 1px solid var(--border); }
-.legend.no-data .legend-bar, .legend.no-data .legend-scale { opacity: 0.25; }
+.legend.vote .legend-bar { background: linear-gradient(90deg, var(--red) 50%, var(--teal) 50%); }
+.tl-marks { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.tl-mark { position: absolute; top: -2px; bottom: -2px; border-left: 1.5px solid var(--rose); }
+.tl-mark b { position: absolute; left: 3px; bottom: 1px; font: 600 9.5px/1 var(--sans, inherit); color: var(--rose); white-space: nowrap; background: rgba(10, 8, 20, 0.7); padding: 1px 3px; border-radius: 3px; }
+.tl-mark.alt b { bottom: auto; top: 1px; }
 .people .when { padding: 4px 0 8px; }
 
 /* The ▼ law-year marker: a small tag above the track, pointing at the year whose laws are shown. */
@@ -266,3 +305,46 @@ body.panel-open .timeline { right: calc(min(420px, 100vw - 32px) + 32px); }
 .law-changes .later-head { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 8px; }
 .law-2025 { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 10px; }
 .law-2025 summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+/* ---------- what's missing (a quiet fold-out at the end of a country) ---------- */
+.missing { margin-top: 24px; border: 1px dashed var(--border); border-radius: 8px; padding: 10px 12px; }
+.missing summary { cursor: pointer; display: flex; flex-direction: column; gap: 2px; list-style: none; }
+.missing summary::-webkit-details-marker { display: none; }
+.missing summary b { font-size: 13px; }
+.missing summary b::after { content: ' ▸'; color: var(--muted); }
+.missing[open] summary b::after { content: ' ▾'; }
+.missing-sum { font-size: 12px; color: var(--muted); }
+.missing h4 { font-size: 12px; margin: 16px 0 6px; font-weight: 600; }
+.share-rows { display: grid; gap: 4px; }
+.share-row { display: grid; grid-template-columns: 76px 1fr 36px; align-items: center; gap: 8px; font-size: 12px; }
+.share-row span:last-child { text-align: right; color: var(--muted); }
+.share-bar { height: 6px; background: rgba(120, 170, 255, 0.25); border-radius: 3px; overflow: hidden; }
+.share-bar i { display: block; height: 100%; background: var(--gold); }
+.fix-list { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; }
+.fix-list a { color: inherit; }
+
+/* ---------- Dari and Pashto: right to left ---------- */
+.intro-draft { font-size: 12px; color: var(--muted); margin: 6px 0 10px; }
+.lang-switch button[lang='fa-AF'], .lang-switch button[lang='ps'] { font-family: 'Vazirmatn Variable', system-ui, sans-serif; }
+html[dir='rtl'] { --serif: 'Vazirmatn Variable', 'Fraunces Variable', serif; --sans: 'Vazirmatn Variable', 'Inter Variable', system-ui, sans-serif; }
+html[dir='rtl'] body { line-height: 1.7; }
+html[dir='rtl'] .brand { margin-right: 0; margin-left: auto; }
+html[dir='rtl'] .brand-name { font-family: 'Fraunces Variable', Georgia, serif; } /* the Latin name keeps its face */
+html[dir='rtl'] .intro { left: auto; right: 24px; }
+html[dir='rtl'] .intro-close { right: auto; left: 10px; }
+html[dir='rtl'] .intro h1 { padding-right: 0; padding-left: 28px; }
+html[dir='rtl'] .panel { right: auto; left: 16px; }
+html[dir='rtl'] .panel .close { float: left; margin: -8px 8px 0 -8px; }
+html[dir='rtl'] .legend { right: auto; left: 16px; }
+html[dir='rtl'] .credits-link { left: auto; right: 24px; }
+html[dir='rtl'] body.panel-open .timeline { right: 16px; left: calc(min(420px, 100vw - 32px) + 32px); }
+html[dir='rtl'] .gaps li { border-left: 0; border-right: 3px solid var(--red); border-radius: 6px 0 0 6px; }
+html[dir='rtl'] .gaps li.partial { border-right-color: var(--gold); }
+html[dir='rtl'] .sample-badge { margin-left: 0; margin-right: 6px; }
+html[dir='rtl'] .fix-list { padding-left: 0; padding-right: 18px; }
+html[dir='rtl'] .area span:last-child, html[dir='rtl'] .share-row span:last-child { text-align: left; }
+@media (max-width: 760px) {
+  html[dir='rtl'] .intro { left: 16px; right: 16px; }
+  html[dir='rtl'] .panel { left: 0; right: 0; }
+  html[dir='rtl'] .credits-link { right: 16px; }
+}

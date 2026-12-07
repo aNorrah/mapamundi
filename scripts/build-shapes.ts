@@ -24,7 +24,8 @@ for (const f of world.features) {
   if (iso3 === 'GBR' || iso3 === 'AFG' || iso3 === 'ATA') continue; // replaced below; Antarctica dropped
   features.push({
     type: 'Feature',
-    properties: { id: iso3, iso3, name: p.NAME, name_fa: p.NAME_FA ?? null, pilot: false },
+    // a2: the two-letter code, so the app can name countries in any language (Intl.DisplayNames).
+    properties: { id: iso3, iso3, a2: iso3 === 'XKS' ? 'XK' : [p.ISO_A2, p.ISO_A2_EH].find(c => c && c !== '-99') ?? null, name: p.NAME, name_fa: p.NAME_FA ?? null, pilot: false },
     geometry: f.geometry,
   });
 }
@@ -63,7 +64,7 @@ for (const f of units.features) {
   const id = p.GU_A3; // ENG, SCT, WLS, NIR, AFG
   features.push({
     type: 'Feature',
-    properties: { id, iso3: p.ADM0_A3, name: p.NAME, name_fa: p.NAME_FA ?? null, pilot: PILOT.has(id) },
+    properties: { id, iso3: p.ADM0_A3, a2: id === 'AFG' ? 'AF' : null, name: p.NAME, name_fa: p.NAME_FA ?? null, pilot: PILOT.has(id) },
     geometry: simplifyGeometry(f.geometry, 0.02),
   });
 }

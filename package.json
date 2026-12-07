@@ -6,10 +6,14 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "data": "tsx scripts/build-shapes.ts && tsx scripts/fetch-laws.ts && tsx scripts/fetch-laws-history.ts && tsx scripts/fetch-women.ts",
+    "data": "tsx scripts/build-shapes.ts && tsx scripts/fetch-laws.ts && tsx scripts/fetch-laws-history.ts && tsx scripts/fetch-suffrage.ts && tsx scripts/fetch-women.ts && tsx scripts/fetch-gaps.ts",
     "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
+    "@fontsource-variable/fraunces": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/vazirmatn": "^5.3.1",
+    "@fontsource/la-belle-aurore": "^5.3.1",
     "astro": "7.4.1",
     "globe.gl": "2.46.2",
     "three": "0.187.0"
@@ -21,5 +25,6 @@
     "fflate": "^0.8.4",
     "tsx": "4.21.0",
     "typescript": "5.9.3"
-  }
+  },
+  "license": "AGPL-3.0-only"
 }

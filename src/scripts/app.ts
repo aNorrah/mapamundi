@@ -1,10 +1,11 @@
 import Globe from 'globe.gl';
 import { CanvasTexture } from 'three';
 import { createDaylight, type Light } from './daylight';
-import { createTimeline, fmtYear, type Span } from './timeline';
+import { createTimeline, type Span } from './timeline';
+import { t, fmt, fmtYear, digits, lang, rtl, tag, LANGS, setLang, countryName, type Lang } from './i18n';
 
 // ---------------------------------------------------------------- types
-type Feature = { properties: { id: string; iso3: string; name: string; pilot: boolean }; geometry: any };
+type Feature = { properties: { id: string; iso3: string; a2: string | null; name: string; pilot: boolean }; geometry: any };
 /** A woman from women/<country>.json. `area` is the map feature she belongs to. */
 type Woman = {
   id: string; area: string; name: string; desc: string | null;
@@ -37,6 +38,16 @@ type LawDetail = {
   answers: Record<string, [number, number, string | null][]>;
 };
 type Timeline = { from: number; step: number; alive: number[] };
+/** Everyone on Wikidata born in each country, by sex and decade of birth (see fetch-gaps.ts). */
+type Gap = {
+  meta: { step: number; nowhere: number; fetched: string };
+  countries: Record<string, { start?: number; w?: number[]; m?: number[]; total: { w: number; m: number; other: number; unknown: number } }>;
+  unplaced: Record<string, number>; // women with that citizenship but no mapped birthplace
+};
+/** Years in which all women could vote: [from, to | null] spans; [] = never (see fetch-suffrage.ts). */
+type Suffrage = { meta: { source: string; url: string; lastYear: number }; countries: Record<string, [number, number | null][]> };
+/** Things anyone can fix: well-known women with no article in the country's own language. */
+type Help = { wellKnown: number; languages: { code: string; name: string; missing: number; coverage: number; women: [string, string, string | null][] }[] };
 type Laws = {
   meta: { source: string; url: string; licence: string };
   questions: { id: string; area: string; text: string }[];
@@ -49,7 +60,6 @@ const VIEWS = {
   ENG: { lat: 52.7, lng: -1.4, altitude: 0.32 },
   AFG: { lat: 33.9, lng: 66.0, altitude: 0.42 },
 } as const;
-const PILOT_NAMES: Record<string, string> = { ENG: 'England', AFG: 'Afghanistan' };
 const isPilot = (id: string) => id === 'ENG' || id === 'AFG';
 // Heights above the surface, in globe radii. Selected countries rise to `raised`;
 // dots, markers and outlines always sit just above their country's surface.
@@ -63,7 +73,6 @@ const asset = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}/
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const fmt = (n: number) => n.toLocaleString('en-GB');
 
 /** red (0) → gold (50) → teal (100) */
 function lawColor(score: number, alpha = 0.6) {
@@ -75,8 +84,31 @@ function lawColor(score: number, alpha = 0.6) {
   return `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
 }
 
+// ---------------------------------------------------------------- language
+// Set before the data loads, so even the loading message is in the chosen language.
+document.documentElement.lang = tag;
+document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+document.querySelectorAll<HTMLElement>('[data-i18n]').forEach(e => (e.textContent = t(e.textContent!.trim().replace(/\s+/g, ' '))));
+document.querySelectorAll<HTMLElement>('[title], [aria-label]').forEach(e => {
+  for (const at of ['title', 'aria-label']) if (e.hasAttribute(at)) e.setAttribute(at, t(e.getAttribute(at)!));
+});
+{
+  const sw = document.getElementById('lang-switch')!;
+  sw.setAttribute('aria-label', t('Language'));
+  sw.innerHTML = LANGS.map(l => `<button data-lang="${l.id}" lang="${l.tag}" aria-pressed="${l.id === lang}">${l.label}</button>`).join('');
+  sw.onclick = e => {
+    const id = (e.target as HTMLElement).closest('button')?.dataset.lang as Lang | undefined;
+    if (id && id !== lang) setLang(id);
+  };
+  if (rtl) {
+    const d = document.getElementById('intro-draft')!;
+    d.hidden = false;
+    d.textContent = t('Translation is a first draft and needs review by native speakers.');
+  }
+}
+
 // ---------------------------------------------------------------- data
-const [countries, provinces, laws, womenIndex, stories, lawsIndex, timelineData] = await Promise.all([
+const [countries, provinces, laws, womenIndex, stories, lawsIndex, timelineData, gap, suffrage] = await Promise.all([
   fetch(asset('data/countries.geojson')).then(r => r.json()),
   fetch(asset('data/provinces.geojson')).then(r => r.json()),
   fetch(asset('data/laws.json')).then(r => r.json()) as Promise<Laws>,
@@ -84,6 +116,8 @@ const [countries, provinces, laws, womenIndex, stories, lawsIndex, timelineData]
   fetch(asset('data/stories.json')).then(r => r.json()) as Promise<Story[]>,
   fetch(asset('data/laws-index.json')).then(r => r.json()) as Promise<LawsIndex>,
   fetch(asset('data/timeline.json')).then(r => r.json()) as Promise<Timeline>,
+  fetch(asset('data/gap.json')).then(r => r.json()) as Promise<Gap>,
+  fetch(asset('data/suffrage.json')).then(r => r.json()) as Promise<Suffrage>,
 ]);
 // Per-country details are loaded the first time a country is selected.
 const womenDetails = new Map<string, Promise<Woman[]>>();
@@ -105,6 +139,7 @@ const state = {
   bright: false, // Day or Now: the surface is light, so overlays need more contrast
   hover: null as Feature | null,
   near: null as Woman | null,
+  card: null as string | null, // the open woman (Q-id) or story id, for shareable links
   selected: [] as string[], // up to two country ids; two means "compare"
   lowering: [] as string[], // just deselected: keep their dots up until the country has sunk
   span: { from: -2500, to: NOW, all: true } as Span, // the timeline's window
@@ -123,6 +158,42 @@ function aliveIn(born: number | null, died: number | null, span = state.span) {
 }
 const storyInSpan = (s: Story, span = state.span) =>
   span.all || !s.period || (s.period.from <= span.to && (s.period.to ?? NOW) >= span.from);
+
+// ---------------------------------------------------------------- who gets remembered
+/** Women and men on Wikidata born in a country (or the world) in the selected years. */
+function recorded(id: string | null, span = state.span) {
+  const ids = id ? [id] : Object.keys(gap.countries);
+  let w = 0, m = 0;
+  for (const k of ids) {
+    const c = gap.countries[k];
+    if (!c) continue;
+    if (span.all) { w += c.total.w; m += c.total.m; continue; }
+    if (!c.w || !c.m || c.start === undefined) continue;
+    const a = Math.max(0, Math.floor((span.from - c.start) / gap.meta.step));
+    const b = Math.min(c.w.length - 1, Math.floor((span.to - c.start) / gap.meta.step));
+    for (let i = a; i <= b; i++) { w += c.w[i]; m += c.m[i]; }
+  }
+  return { w, m, share: w + m ? w / (w + m) : null };
+}
+const pctOf = (v: number) => digits(`${Math.round(v)}%`);
+const shareText = (r: { share: number | null }) => (r.share === null ? '–' : pctOf(r.share * 100));
+
+// ---------------------------------------------------------------- the vote
+/** Could all women vote in this year? null = no data. */
+function voteAt(id: string, year: number): boolean | null {
+  const spans = suffrage.countries[id];
+  if (!spans) return null;
+  if (year > suffrage.meta.lastYear) year = suffrage.meta.lastYear;
+  return spans.some(([a, b]) => year >= a && (b === null || year <= b));
+}
+/** "since 1928", "1919–1921, then since 1945", "not yet". */
+function voteText(id: string) {
+  const spans = suffrage.countries[id];
+  if (!spans) return null;
+  if (!spans.length) return t('not yet');
+  return spans.map(([a, b], i) => (b === null ? t(i ? 'then since {y}' : 'since {y}', { y: a }) : `${fmtYear(a)}–${fmtYear(b)}`)).join(rtl ? '، ' : ', ');
+}
+
 // ---------------------------------------------------------------- laws over time
 const lawDetails = new Map<string, Promise<LawDetail | null>>();
 function loadLawDetail(iso3: string): Promise<LawDetail | null> {
@@ -159,7 +230,7 @@ const indexAt = (iso3: string, year: number | null) => {
   const v = lawsIndex.countries[iso3]?.[year - lawsIndex.from];
   return v === null || v === undefined ? undefined : v;
 };
-const pctText = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)}%`);
+const pctText = (v: number | null | undefined) => (v === null || v === undefined ? '–' : pctOf(v));
 const isSelected = (id: string) => state.selected.includes(id);
 /** Height of a country's top surface, for the things drawn on it. */
 const surface = (id: string) => (isSelected(id) || state.lowering.includes(id) ? ALT.raised : ALT.world);
@@ -180,7 +251,10 @@ function geo(f: Feature) {
   };
 }
 const viewOf = (id: string) => (isPilot(id) ? VIEWS[id as 'ENG' | 'AFG'] : geo(featureById.get(id)!));
-const nameOf = (id: string) => PILOT_NAMES[id] ?? featureById.get(id)?.properties.name ?? id;
+const nameOf = (id: string) => {
+  const p = featureById.get(id)?.properties;
+  return p ? countryName(id, p.a2, p.name) : id;
+};
 
 // ---------------------------------------------------------------- globe
 const el = $('#globe');
@@ -227,7 +301,8 @@ el.addEventListener('pointerdown', () => setSpin(false));
 function fly(v: { lat: number; lng: number; altitude: number }, ms: number) {
   if (panel.hidden) return void globe.pointOfView(v, ms);
   const phone = window.innerWidth <= 760;
-  globe.pointOfView(phone ? { ...v, lat: v.lat - 16 * v.altitude } : { ...v, lng: v.lng + 7 * v.altitude }, ms);
+  // The panel is on the right (on the left in Dari and Pashto), so aim away from it.
+  globe.pointOfView(phone ? { ...v, lat: v.lat - 16 * v.altitude } : { ...v, lng: v.lng + (rtl ? -7 : 7) * v.altitude }, ms);
 }
 
 function setSpin(on: boolean) {
@@ -240,9 +315,18 @@ new ResizeObserver(() => globe.width(el.clientWidth).height(el.clientHeight)).ob
 // Countries: coloured by legal equality. Selected ones rise up and turn pink.
 /** Legal equality score to colour a country by: the World Bank index in the timeline's law year. */
 function lawScore(f: Feature): number | undefined {
+  if (voteMode()) {
+    // Before the World Bank's data (1970), the map shows the one right recorded much earlier:
+    // whether all women could vote. Teal = yes, red = no.
+    const v = voteAt(f.properties.id, state.span.to);
+    return v === null ? undefined : v ? 100 : 0;
+  }
   const v = indexAt(f.properties.iso3, state.lawYear);
   return v === undefined ? undefined : Math.round(v);
 }
+/** No law data in the timeline's window: colour by the vote instead. */
+const voteMode = () => state.lawYear === null;
+const voteYear = () => Math.min(state.span.to, suffrage.meta.lastYear);
 globe
   .polygonsData(features)
   .polygonGeoJsonGeometry((f: any) => f.geometry)
@@ -277,16 +361,18 @@ function countryTooltip(f: Feature) {
     const id = f.properties.id;
     const sel = state.selected;
     const hint = isSelected(id)
-      ? 'Selected'
-      : sel.length === 1
-        ? `Click to compare with ${esc(nameOf(sel[0]))}`
-        : sel.length === 2
-          ? `Click to compare with ${esc(nameOf(sel[1]))}`
-          : 'Click to explore';
+      ? t('Selected')
+      : sel.length
+        ? t('Click to compare with {name}', { name: esc(nameOf(sel[sel.length - 1])) })
+        : t('Click to explore');
     const n = state.span.all ? womenTotal(id) : visibleCount(id);
-    const lawLine = `Legal equality ${state.lawYear}: ${s}%`;
-    const womenLine = state.span.all ? `${fmt(n)} women on Wikidata` : `${fmt(n)} women on the map alive then`;
-    return `<div class="globe-tooltip"><b>${esc(f.properties.name)}</b>${s !== undefined ? `<br>${lawLine}` : ''}${n ? `<br>${womenLine}` : ''}<br><span style="color:#ff6fa8">${hint}</span></div>`;
+    const lawLine = voteMode()
+      ? t(s === 100 ? 'In {y}, all women could vote' : 'In {y}, not all women could vote', { y: fmtYear(voteYear()) })
+      : t('Legal equality {y}: {s}', { y: state.lawYear!, s: pctText(s) });
+    const womenLine = t(state.span.all ? '{n} women on Wikidata' : '{n} women on the map alive then', { n: fmt(n) });
+    const r = recorded(id);
+    const shareLine = r.share !== null && r.w + r.m >= 20 ? `<br>${t(state.span.all ? 'Women are {p} of people recorded' : 'Women are {p} of people recorded as born then', { p: shareText(r) })}` : '';
+    return `<div class="globe-tooltip"><b>${esc(nameOf(id))}</b>${s !== undefined ? `<br>${lawLine}` : ''}${n ? `<br>${womenLine}` : ''}${shareLine}<br><span style="color:#ff6fa8">${hint}</span></div>`;
 }
 function hoverCountry(f: Feature | null) {
   if (f === state.hover) return;
@@ -464,6 +550,9 @@ globe.onGlobeClick((_: unknown, e: MouseEvent) => {
 (globe as any).lineHoverPrecision(0.5);
 if (import.meta.env.DEV) (window as any).__globe = globe; // handy for debugging in the console
 
+/** A story's title in the interface language, where the story has one (Dari only, for now). */
+const storyTitle = (s: Story) => (lang === 'fa' && s.title['fa-AF']) || s.title.en;
+
 // Stories: glowing HTML markers + pulsing rings.
 function renderStories() {
   const data = state.stories ? stories.filter(s => storyInSpan(s)) : [];
@@ -481,7 +570,7 @@ function renderStories() {
       holder.className = 'story-anchor';
       const m = document.createElement('div');
       m.className = 'story-marker';
-      m.title = s.title.en;
+      m.title = storyTitle(s);
       m.onclick = e => { e.stopPropagation(); openStory(s); };
       holder.appendChild(m);
       return holder;
@@ -509,12 +598,14 @@ overlaysReady = true;
 
 // ---------------------------------------------------------------- timeline
 const legendTitle = $('#legend .legend-title');
+const legendScale = $('#legend .legend-scale');
 function showLawYear() {
   const y = state.lawYear;
   legendTitle.innerHTML = y === null
-    ? `No law data in these years <span class="muted">(World Bank, ${lawsIndex.from}–${lawsIndex.to})</span>`
-    : `Legal equality for women in ${y} <span class="muted">(World Bank)</span>`;
-  $('#legend').classList.toggle('no-data', y === null);
+    ? `${t('Could all women vote in {y}?', { y: fmtYear(voteYear()) })} <span class="muted">${t('(Lexical Index; laws from {y})', { y: lawsIndex.from })}</span>`
+    : `${t('Legal equality for women in {y}', { y })} <span class="muted">${t('(World Bank)')}</span>`;
+  legendScale.innerHTML = y === null ? `<span>${t('No')}</span><span>${t('Yes')}</span>` : [0, 50, 100].map(v => `<span>${pctOf(v)}</span>`).join('');
+  $('#legend').classList.toggle('vote', y === null);
 }
 showLawYear();
 const timeline = createTimeline($('#timeline'), {
@@ -529,8 +620,13 @@ const timeline = createTimeline($('#timeline'), {
     renderStories();
     let n = 0;
     for (const set of visibleSets) n += set.length;
-    timeline.setCount(span.all ? '' : `${fmt(n)} women on the map alive`);
+    const r = recorded(null);
+    timeline.setCount(span.all
+      ? t('Women are {p} of the people on Wikidata', { p: shareText(r) })
+      : t('{n} women on the map alive · women are {p} of people on Wikidata born then', { n: fmt(n), p: shareText(r) }));
+    if (voteMode()) { globe.polygonsData(globe.polygonsData()); showLawYear(); }
     refreshPanel?.();
+    syncHash();
   },
   law: {
     from: lawsIndex.from,
@@ -540,9 +636,53 @@ const timeline = createTimeline($('#timeline'), {
       globe.polygonsData(globe.polygonsData()); // law colours for the new year
       showLawYear();
       refreshLaw?.();
+      syncHash();
     },
   },
 });
+
+timeline.setCount(t('Women are {p} of the people on Wikidata', { p: shareText(recorded(null)) }));
+
+// ---------------------------------------------------------------- shareable links
+// The view lives in the URL's #fragment: c=countries, t=timeline years, law=law year,
+// w=woman, s=story. A fragment works on any static host and under any base path, so it needs
+// nothing from GitHub Pages and keeps working in a copy of the project.
+let applying = false;
+function syncHash() {
+  if (applying) return;
+  const p = new URLSearchParams();
+  if (state.selected.length) p.set('c', state.selected.join(','));
+  if (!state.span.all) p.set('t', `${state.span.from},${state.span.to}`);
+  if (state.lawYear !== null && state.lawYear !== lawsIndex.to) p.set('law', String(state.lawYear));
+  if (state.card) p.set(state.card.startsWith('Q') ? 'w' : 's', state.card);
+  if (lang !== 'en') p.set('lang', lang);
+  const hash = p.toString().replace(/%2C/g, ',');
+  if (hash !== location.hash.slice(1)) history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
+}
+async function applyHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const l = p.get('lang');
+  if (l && l !== lang && LANGS.some(x => x.id === l)) return setLang(l as Lang); // reloads in that language
+  applying = true;
+  try {
+    const t = p.get('t')?.split(',').map(Number);
+    if (t?.length === 2 && t.every(Number.isFinite)) timeline.setSpan(t[0], t[1]);
+    const law = Number(p.get('law'));
+    if (p.has('law') && Number.isFinite(law)) timeline.setLawYear(law);
+    const ids = (p.get('c') ?? '').split(',').filter(id => featureById.has(id));
+    const story = stories.find(s => s.id === p.get('s'));
+    if (story) return void openStory(story);
+    if (ids.length) { setSelection(ids); showSelection(); }
+    const w = p.get('w');
+    if (w && ids.length) {
+      const found = (await Promise.all(ids.map(loadWomen))).flat().find(x => x.id === w);
+      if (found) openWoman(found);
+    }
+  } finally {
+    applying = false;
+  }
+}
+window.addEventListener('hashchange', applyHash);
 
 // ---------------------------------------------------------------- selection
 // Click a country to select it (pink, raised). Click a second to compare the two.
@@ -559,6 +699,12 @@ function setSelection(ids: string[]) {
   state.selected.forEach(loadWomen);
   renderLayers();
   renderSelectionBar();
+  // The year women won the vote in each selected country, on the timeline.
+  const two = state.selected.length > 1;
+  timeline.setMarks(state.selected.flatMap(id => (suffrage.countries[id] ?? []).map(([a], i) => ({
+    year: a,
+    label: two ? t(i ? '{name}: vote again {y}' : '{name}: vote {y}', { name: nameOf(id), y: a }) : t(i ? 'vote again {y}' : 'vote {y}', { y: a }),
+  }))));
 }
 
 function select(id: string) {
@@ -572,6 +718,7 @@ function deselect(id: string) {
 }
 
 function showSelection() {
+  queueMicrotask(syncHash);
   const [a, b] = state.selected;
   if (!a) return backToWorld();
   if (!b) return openArea(a);
@@ -590,8 +737,8 @@ function renderSelectionBar() {
   const sel = state.selected;
   selectionBar.hidden = !sel.length;
   selectionBar.innerHTML =
-    sel.map(id => `<span class="sel-chip"><i></i>${esc(nameOf(id))}<button data-deselect="${id}" aria-label="Remove ${esc(nameOf(id))}">×</button></span>`).join('<span class="sel-vs">vs</span>') +
-    (sel.length === 1 ? '<span class="sel-hint">Click another country to compare</span>' : '');
+    sel.map(id => `<span class="sel-chip"><i></i>${esc(nameOf(id))}<button data-deselect="${id}" aria-label="${t('Remove {name}', { name: esc(nameOf(id)) })}">×</button></span>`).join(`<span class="sel-vs">${t('vs')}</span>`) +
+    (sel.length === 1 ? `<span class="sel-hint">${t('Click another country to compare')}</span>` : '');
 }
 selectionBar.addEventListener('click', e => {
   const id = (e.target as HTMLElement).closest('button')?.dataset.deselect;
@@ -623,8 +770,9 @@ document.addEventListener('keydown', e => e.key === 'Escape' && !panel.hidden &&
 
 /** Bumped whenever the panel's content is replaced, so late async results can tell. */
 let panelGen = 0;
-function showPanel(html: string) {
+function showPanel(html: string, card: string | null = null) {
   refreshLaw = null;
+  state.card = card;
   panelGen++;
   body.innerHTML = html;
   panel.hidden = false;
@@ -634,12 +782,14 @@ function showPanel(html: string) {
 }
 function closePanel() {
   panel.hidden = true;
+  state.card = null;
+  syncHash();
   document.body.classList.remove('panel-open');
 }
 
 const lifespan = (w: Woman) => {
-  const y = (n: number | null) => (n === null ? '' : n < 0 ? `${-n} BCE` : `${n}`);
-  return w.died !== null ? `${y(w.born)}–${y(w.died)}` : w.born !== null ? `born ${y(w.born)}` : '';
+  const y = (n: number | null) => (n === null ? '' : fmtYear(n));
+  return w.died !== null ? `${y(w.born)}–${y(w.died)}` : w.born !== null ? t('born {y}', { y: y(w.born) }) : '';
 };
 const commonsThumb = (file: string, w = 120) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}?width=${w}`;
 
@@ -652,7 +802,7 @@ const PART_NOTES: Record<string, string> = {
   GD_WBL_PEN_LAW_PENSAGEEQ: 'Partial credit while a gap in retirement ages is being phased out.',
 };
 const partNote = (id: string) => (PART_NOTES[id] ? `<small class="part-note">${esc(PART_NOTES[id])}</small>` : '');
-const BASIS = 'The World Bank scores the laws that apply in each country’s main business city (for the United States, New York City), so state or regional laws elsewhere may differ.';
+const BASIS = t('The World Bank scores the laws that apply in each country’s main business city (for the United States, New York City), so state or regional laws elsewhere may differ.');
 
 /** The World Bank's newer 2025 legal framework (10 areas, stricter questions), for the fold-out. */
 function laws2025(iso3: string, label: string) {
@@ -674,35 +824,35 @@ function laws2025(iso3: string, label: string) {
     ? `<ul class="gaps">${gapItems.split('</li>').slice(0, shown).join('</li>')}</li></ul>` +
       (gaps.length > shown ? `<details><summary>Show all ${gaps.length}</summary><ul class="gaps">${gapItems.split('</li>').slice(shown).join('</li>')}</ul></details>` : '')
     : '<p class="note">The World Bank found no legal gaps in the areas it measures.</p>';
-  return `
+  return `<div${rtl ? ' lang="en" dir="ltr"' : ''}>
     <p class="note">In 2024 the World Bank started a stricter measure with ten areas and new questions. It only covers ${esc(c.year)}, so it can't be compared across years, and its scores are lower.</p>
     <div class="big-stat"><b style="color:${lawColor(c.score, 1)}">${c.score}%</b><span class="muted">legal equality, newer measure</span></div>
     <div class="areas">${areas.map(([a, s]) => `<div class="area"><span>${esc(a)}</span><div class="area-bar"><i style="width:${s}%;background:${lawColor(s, 1)}"></i></div><span>${Math.round(s)}</span></div>`).join('')}</div>
     <h3>What the law does not guarantee (${gaps.length})</h3>
-    ${gapList}`;
+    ${gapList}</div>`;
 }
 
 /** Re-renders the open panel's law section when the law year changes (set by mountLaw/openCompare). */
 let refreshLaw: (() => void) | null = null;
 const shownLawYear = () => state.lawYear ?? lawsIndex.to;
 const ukNote = (iso3: string, label: string) =>
-  iso3 === 'GBR' && label !== 'United Kingdom' ? `Figures for ${esc(label)} are the World Bank’s for the whole United Kingdom. ` : '';
+  iso3 === 'GBR' ? `${t('Figures for {name} are the World Bank’s for the whole United Kingdom.', { name: esc(label) })} ` : '';
 const carriedNote = (y: number) =>
-  lawsIndex.carried.includes(y) ? `<p class="note">The World Bank published no update for ${y}; these are the ${y - 1} figures.</p>` : '';
+  lawsIndex.carried.includes(y) ? `<p class="note">${t('The World Bank published no update for {y}; these are the {z} figures.', { y, z: y - 1 })}</p>` : '';
 const noLaw = 'No applicable provisions could be located';
 
 function yearControls() {
   const y = shownLawYear();
-  return `<div class="law-year">
-    <button class="ghost" data-law-step="-1" aria-label="Previous year">‹</button>
-    <input class="law-range" type="range" min="${lawsIndex.from}" max="${lawsIndex.to}" step="1" value="${y}" aria-label="Year of laws">
-    <button class="ghost" data-law-step="1" aria-label="Next year">›</button>
+  return `<div class="law-year" dir="ltr">
+    <button class="ghost" data-law-step="-1" aria-label="${t('Previous year')}">‹</button>
+    <input class="law-range" type="range" min="${lawsIndex.from}" max="${lawsIndex.to}" step="1" value="${y}" aria-label="${t('Year of laws')}">
+    <button class="ghost" data-law-step="1" aria-label="${t('Next year')}">›</button>
   </div>`;
 }
 function syncYearControls() {
   const y = shownLawYear();
   body.querySelectorAll<HTMLInputElement>('.law-range').forEach(r => { if (document.activeElement !== r) r.value = String(y); });
-  body.querySelectorAll('.law-y').forEach(el => (el.textContent = String(y)));
+  body.querySelectorAll('.law-y').forEach(el => (el.textContent = fmtYear(y)));
 }
 
 /** The country's score over the years, with its law changes marked. Click to pick a year. */
@@ -716,7 +866,7 @@ function lawChart(series: (number | null)[], year: number, changeYears: number[]
     const v = series[y - lawsIndex.from];
     return v === null ? '' : `<circle cx="${x(y)}" cy="${yv(v)}" r="2.4" class="lc-change"/>`;
   }).join('');
-  return `<svg class="law-chart" viewBox="0 0 ${W} ${H + 14}" data-law-chart role="img" aria-label="Legal equality score over time">
+  return `<svg class="law-chart" viewBox="0 0 ${W} ${H + 14}" data-law-chart role="img" aria-label="${t('Legal equality score over time')}">
     <line x1="0" x2="${W}" y1="${yv(50)}" y2="${yv(50)}" class="lc-grid"/>
     <polyline points="${pts}" class="lc-line"/>${marks}
     <line x1="${x(year)}" x2="${x(year)}" y1="0" y2="${H}" class="lc-now"/>
@@ -727,7 +877,10 @@ function lawChart(series: (number | null)[], year: number, changeYears: number[]
   </svg>`;
 }
 
-const answerMark = (v: number | null) => (v === null ? '–' : v >= 1 ? '<span class="yes">Yes</span>' : v > 0 ? `<span class="part">Partly</span>` : '<span class="no">No</span>');
+const answerMark = (v: number | null) => (v === null ? '–' : v >= 1 ? `<span class="yes">${t('Yes')}</span>` : v > 0 ? `<span class="part">${t('Partly')}</span>` : `<span class="no">${t('No')}</span>`);
+/** Text that stays English (World Bank questions, legal citations), marked so it reads left to right. */
+const en = (s: string) => (rtl ? `<span lang="en" dir="ltr">${esc(s)}</span>` : esc(s));
+const area = (a: string) => esc(t(a));
 
 /** The yearly part of a country's law section (everything under the year controls). */
 function lawBody(d: LawDetail, iso3: string, label: string) {
@@ -736,32 +889,32 @@ function lawBody(d: LawDetail, iso3: string, label: string) {
   const changes = lawChanges(d);
   const gaps = L.answers.filter(a => a.score !== null && a.score < 1);
   const gapList = gaps.length
-    ? `<ul class="gaps">${gaps.map(a => `<li class="${a.score! > 0 ? 'partial' : ''}"><span class="area-tag">${esc(a.area)}${a.score! > 0 ? ' · partly' : ''}</span>${esc(a.text)}<small class="basis">${a.basis && a.basis !== noLaw ? `Law: ${esc(a.basis)}` : 'No law found that guarantees this'}</small></li>`).join('')}</ul>`
-    : `<p class="note">In ${y} the World Bank found no legal gaps in the areas it measures.</p>`;
+    ? `<ul class="gaps">${gaps.map(a => `<li class="${a.score! > 0 ? 'partial' : ''}"><span class="area-tag">${area(a.area)}${a.score! > 0 ? ` · ${t('Partly')}` : ''}</span>${en(a.text)}<small class="basis">${a.basis && a.basis !== noLaw ? t('Law: {x}', { x: en(a.basis) }) : t('No law found that guarantees this')}</small></li>`).join('')}</ul>`
+    : `<p class="note">${t('In {y} the World Bank found no legal gaps in the areas it measures.', { y })}</p>`;
   const before = changes.filter(c => c.year <= y), after = changes.filter(c => c.year > y);
   const changeItem = (c: (typeof changes)[number]) => {
     const q = lawsIndex.questions[c.qi];
-    return `<li class="${c.year > y ? 'later' : ''}"><button data-law-year="${c.year}"><b>${c.year}</b><span><span class="area-tag">${esc(q.area)}</span>${esc(q.text)} <span class="change">${answerMark(c.from)} → ${answerMark(c.to)}</span>${c.basis && c.basis !== noLaw ? `<small class="basis">${esc(c.basis)}</small>` : ''}</span></button></li>`;
+    return `<li class="${c.year > y ? 'later' : ''}"><button data-law-year="${c.year}"><b>${fmtYear(c.year)}</b><span><span class="area-tag">${area(q.area)}</span>${en(q.text)} <span class="change">${answerMark(c.from)} ${rtl ? '←' : '→'} ${answerMark(c.to)}</span>${c.basis && c.basis !== noLaw ? `<small class="basis">${en(c.basis)}</small>` : ''}</span></button></li>`;
   };
   return `
-    <div class="big-stat"><b style="color:${L.index === null ? 'inherit' : lawColor(L.index, 1)}">${pctText(L.index)}</b><span class="muted">legal equality in ${y}</span></div>
+    <div class="big-stat"><b style="color:${L.index === null ? 'inherit' : lawColor(L.index, 1)}">${pctText(L.index)}</b><span class="muted">${t('legal equality in {y}', { y })}</span></div>
     ${carriedNote(y)}
     ${lawChart(d.index, y, changes.map(c => c.year))}
     <p class="note">${ukNote(iso3, label)}${BASIS}</p>
-    <div class="areas">${L.areas.map(([a, v]) => `<div class="area"><span>${esc(a)}</span><div class="area-bar"><i style="width:${v ?? 0}%;background:${v === null ? 'transparent' : lawColor(v, 1)}"></i></div><span>${v === null ? '–' : Math.round(v)}</span></div>`).join('')}</div>
-    <h3>Not guaranteed in ${y} (${gaps.length})</h3>
+    <div class="areas">${L.areas.map(([a, v]) => `<div class="area"><span>${area(a)}</span><div class="area-bar"><i style="width:${v ?? 0}%;background:${v === null ? 'transparent' : lawColor(v, 1)}"></i></div><span>${v === null ? '–' : fmt(Math.round(v))}</span></div>`).join('')}</div>
+    <h3>${t('Not guaranteed in {y} ({n})', { y, n: gaps.length })}</h3>
     ${gapList}
-    <h3>How the law changed (${changes.length})</h3>
-    ${changes.length ? `<ul class="law-changes">${before.map(changeItem).join('')}${after.length ? `<li class="later-head">After ${y}</li>${after.map(changeItem).join('')}` : ''}</ul>` : `<p class="note">No changes on the World Bank's questions since ${lawsIndex.from}.</p>`}`;
+    <h3>${t('How the law changed ({n})', { n: changes.length })}</h3>
+    ${changes.length ? `<ul class="law-changes">${before.map(changeItem).join('')}${after.length ? `<li class="later-head">${t('After {y}', { y })}</li>${after.map(changeItem).join('')}` : ''}</ul>` : `<p class="note">${t('No changes on the World Bank’s questions since {y}.', { y: lawsIndex.from })}</p>`}`;
 }
 
 function lawsSection(iso3: string, label: string) {
   return `
     <section class="law-sec">
-      <h3>Laws in <span class="law-y">${shownLawYear()}</span> · World Bank</h3>
+      <h3>${t('Laws in {y} · World Bank', { y: `<span class="law-y">${fmtYear(shownLawYear())}</span>` })}</h3>
       ${yearControls()}
-      <div class="law-body"><p class="note">Loading…</p></div>
-      <details class="law-2025"><summary>The World Bank's newer 2025 measure</summary>${laws2025(iso3, label)}</details>
+      <div class="law-body"><p class="note">${t('Loading…')}</p></div>
+      <details class="law-2025"><summary>${t('The World Bank’s newer 2025 measure')}</summary>${laws2025(iso3, label)}</details>
     </section>`;
 }
 /** Fill a country panel's law section once its yearly data arrives, and keep it in step. */
@@ -770,24 +923,133 @@ function mountLaw(iso3: string, label: string) {
   loadLawDetail(iso3).then(d => {
     const el = body.querySelector<HTMLElement>('.law-body');
     if (!el || panelGen !== gen) return;
-    if (!d) { el.innerHTML = `<p class="note">The World Bank has no yearly data for ${esc(label)}.</p>`; return; }
+    if (!d) { el.innerHTML = `<p class="note">${t('The World Bank has no yearly data for {name}.', { name: esc(label) })}</p>`; return; }
     const render = () => {
       if (!document.body.contains(el)) return;
       el.innerHTML = lawBody(d, iso3, label);
       syncYearControls();
       const stat = document.getElementById('stat-law');
-      if (stat) stat.innerHTML = `<b>${pctText(lawAt(d, shownLawYear()).index)}</b><span>legal equality in ${shownLawYear()}</span>`;
+      if (stat) stat.innerHTML = `<b>${pctText(lawAt(d, shownLawYear()).index)}</b><span>${t('legal equality in {y}', { y: shownLawYear() })}</span>`;
     };
     render();
     refreshLaw = render;
   });
 }
 
+// ---------------------------------------------------------------- what's missing
+const ALL: Span = { from: -2500, to: NOW, all: true };
+const helpFiles = new Map<string, Promise<Help | null>>();
+const loadHelp = (id: string) => {
+  if (!helpFiles.has(id)) helpFiles.set(id, fetch(asset(`data/help/${id}.json`)).then(r => (r.ok ? r.json() : null)).catch(() => null));
+  return helpFiles.get(id)!;
+};
+const UK_NATIONS = ['ENG', 'SCT', 'WLS', 'NIR'];
+/** A language's name in the interface language (falls back to Wikidata's English label). */
+const langNames = new Intl.DisplayNames([tag], { type: 'language' });
+const langName = (code: string, fallback: string) => {
+  if (lang === 'en') return fallback;
+  try { return langNames.of(code) ?? fallback; } catch { return fallback; }
+};
+const ext = (href: string, text: string) => `<a href="${esc(href)}" target="_blank" rel="noopener">${text}</a>`;
+
+/** Women's share of the people Wikidata records as born here, century by century. */
+function shareByCentury(id: string) {
+  const c = gap.countries[id];
+  if (!c?.w || !c.m || c.start === undefined) return '';
+  const rows: { c: number; w: number; m: number }[] = [];
+  c.w.forEach((w, i) => {
+    const century = Math.floor((c.start! + i * gap.meta.step) / 100) * 100;
+    const row = rows.at(-1)?.c === century ? rows.at(-1)! : (rows.push({ c: century, w: 0, m: 0 }), rows.at(-1)!);
+    row.w += w; row.m += c.m![i];
+  });
+  const shown = rows.filter(r => r.w + r.m >= 20).slice(-8);
+  if (!shown.length) return '';
+  const label = (y: number) => `${fmtYear(y)}–${y + 99 >= NOW ? '' : fmtYear(y + 99)}`;
+  return `<div class="share-rows">${shown.map(r => {
+    const p = r.w / (r.w + r.m);
+    return `<div class="share-row"><span>${label(r.c)}</span><div class="share-bar" title="${fmt(r.w)} / ${fmt(r.w + r.m)}"><i style="width:${p * 100}%"></i></div><span>${pctOf(p * 100)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+/** Links to every woman with this citizenship who has no mapped birthplace, best known first. */
+const unplacedQuery = (iso3: string) => `https://qlever.dev/wikidata/?query=${encodeURIComponent(`PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?woman ?name ?sitelinks WHERE {
+  VALUES ?sex { wd:Q6581072 wd:Q1052281 }
+  ?country wdt:P298 "${iso3}" .
+  ?woman wdt:P27 ?country; wdt:P31 wd:Q5; wdt:P21 ?sex; wikibase:sitelinks ?sitelinks .
+  MINUS { ?woman wdt:P19 ?b . ?b wdt:P625 ?c . }
+  OPTIONAL { ?woman rdfs:label ?name FILTER(LANG(?name) = "en") }
+}
+ORDER BY DESC(?sitelinks)`)}`;
+
+/** A quiet fold-out at the end of a country's panel: the gaps in the record, and how to help. */
+function missingSection(id: string, iso3: string, name: string) {
+  const r = recorded(id, ALL);
+  const uk = UK_NATIONS.includes(id);
+  const unplaced = gap.unplaced[uk ? 'GBR' : iso3] ?? 0;
+  const parts = [
+    r.share !== null ? t('{p} of people recorded are men', { p: pctOf((1 - r.share) * 100) }) : '',
+    unplaced ? t(uk ? "{n} women from the UK can't be placed" : "{n} women can't be placed", { n: fmt(unplaced) }) : '',
+  ].filter(Boolean);
+  return `
+    <details class="missing" id="missing">
+      <summary><b>${t('What’s missing')}</b><span class="missing-sum">${esc(parts.join(' · '))}</span></summary>
+      <h4>${t('Who gets remembered')}</h4>
+      ${r.w + r.m ? `<p class="note">${t('Of the {n} people on Wikidata born in {name} whose sex is recorded, {w} are women ({p}). By century of birth:', { n: fmt(r.w + r.m), name: esc(name), w: fmt(r.w), p: shareText(r) })}</p>${shareByCentury(id)}` : `<p class="note">${t('Wikidata records almost no one born here.')}</p>`}
+      <h4>${t('Women not on this map')}</h4>
+      <p class="note">${unplaced
+        ? `${t('{n} women who are citizens of {name} are on Wikidata with no birthplace that has coordinates, so they can’t be drawn here.', { n: fmt(unplaced), name: uk ? t('the United Kingdom') : esc(name) })} ${ext(unplacedQuery(uk ? 'GBR' : iso3), t('See the list'))} ${t('and add where they were born.')}`
+        : t('Every woman on Wikidata with this citizenship has a mapped birthplace.')}
+        ${t('Worldwide, {n} women on Wikidata have neither a birthplace nor a citizenship, so they belong to no country at all.', { n: fmt(gap.meta.nowhere) })}</p>
+      <div id="missing-lang"></div>
+      <div id="missing-details"></div>
+      <p class="note">${ext('https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Women_in_Red', t('Women in Red'))} ${t('is the Wikipedia project that writes the missing articles about women. Anything added to Wikidata shows up here at the next weekly update.')}</p>
+    </details>`;
+}
+
+/** Fill in the well-known women with no article in the country's own language. */
+function mountMissing(id: string, name: string) {
+  const gen = panelGen;
+  loadHelp(id).then(h => {
+    const el = document.getElementById('missing-lang');
+    if (!el || panelGen !== gen || !h) return;
+    const sum = body.querySelector('.missing-sum');
+    if (sum) sum.textContent += h.languages.map(l => ` · ${t('{n} not in {lang}', { n: fmt(l.missing), lang: langName(l.code, l.name) })}`).join('');
+    el.innerHTML = h.languages.map(l => {
+      const tr = (en: string) => `https://${l.code}.wikipedia.org/wiki/Special:ContentTranslation?page=${encodeURIComponent(en)}&from=en&to=${l.code}`;
+      const ln = esc(langName(l.code, l.name));
+      return `<h4>${t('Not on {lang} Wikipedia ({n})', { lang: ln, n: fmt(l.missing) })}</h4>
+        <p class="note">${t('{n} of the {m} women from {name} with articles in five or more languages have none in {lang}. The best known:', { n: fmt(l.missing), m: fmt(h.wellKnown), name: esc(name), lang: ln })}</p>
+        <ul class="fix-list">${l.women.map(([q, n, title]) => `<li>${ext(`https://www.wikidata.org/wiki/${q}`, en(n))}${title ? ` · ${ext(tr(title), t('translate'))}` : ''}</li>`).join('')}</ul>`;
+    }).join('');
+  });
+}
+
+/** Gaps in the details of the women on the map here (needs her list loaded). */
+function fillMissingDetails(list: Woman[]) {
+  const el = document.getElementById('missing-details');
+  if (!el) return;
+  const noYear = list.filter(w => w.born === null);
+  const noDeath = list.filter(w => w.born !== null && w.born < 1900 && w.died === null);
+  const noImg = list.filter(w => !w.img);
+  if (!list.length) return void (el.innerHTML = '');
+  const few = (ws: Woman[]) => ws.slice(0, 5).map(w => ext(`https://www.wikidata.org/wiki/${w.id}`, en(w.name))).join(rtl ? '، ' : ', ');
+  const item = (ws: Woman[], text: string) => (ws.length ? `<li><b>${fmt(ws.length)}</b> ${t(text)}: ${few(ws)}${ws.length > 5 ? '…' : ''}</li>` : '');
+  el.innerHTML = `<h4>${t('Missing details')}</h4><p class="note">${t('Among the {n} women on the map here:', { n: fmt(list.length) })}</p><ul class="fix-list">
+    ${item(noYear, 'have no birth year, so they only appear under “All time”')}
+    ${item(noDeath, 'were born before 1900 but have no death date')}
+    ${item(noImg, 'have no picture')}
+  </ul>`;
+}
+
 function personRow(w: Woman) {
   const avatar = w.img
     ? `<img class="avatar" loading="lazy" alt="" src="${commonsThumb(w.img, 80)}">`
     : `<span class="avatar">${esc(w.name[0])}</span>`;
-  return `<li><button data-woman="${w.id}">${avatar}<span class="who"><b>${esc(w.name)}</b><small>${esc([lifespan(w), w.desc].filter(Boolean).join(' · '))}</small></span></button></li>`;
+  return `<li><button data-woman="${w.id}">${avatar}<span class="who"><b>${en(w.name)}</b><small>${esc(lifespan(w))}${w.desc ? `${lifespan(w) ? ' · ' : ''}${en(w.desc)}` : ''}</small></span></button></li>`;
 }
 
 function openArea(id: string) {
@@ -801,28 +1063,33 @@ function openArea(id: string) {
   const areaStories = stories.filter(s => s.location.area === id);
 
   showPanel(`
-    ${isPilot(id) ? '<div class="kicker">Pilot area · first stories</div>' : ''}
+    ${isPilot(id) ? `<div class="kicker">${t('Pilot area · first stories')}</div>` : ''}
     <h2>${esc(name)}</h2>
     <div class="stats-row">
-      <div class="stat" id="stat-law"><b>${pctText(indexAt(iso3, shownLawYear()))}</b><span>legal equality in ${shownLawYear()}</span></div>
-      <div class="stat"><b>${fmt(total)}</b><span>women on Wikidata born here</span></div>
+      <div class="stat" id="stat-law"><b>${pctText(indexAt(iso3, shownLawYear()))}</b><span>${t('legal equality in {y}', { y: shownLawYear() })}</span></div>
+      <div class="stat"><b>${esc(voteText(id) ?? '–')}</b><span>${t('all women could vote')}</span></div>
+      <div class="stat"><b>${fmt(total)}</b><span>${t('women on Wikidata born here')}</span></div>
+      <div class="stat" id="stat-share"><b>${shareText(recorded(id, ALL))}</b><span>${t('of people on Wikidata born here are women')}</span></div>
     </div>
 
     ${areaStories.length ? `
-    <h3>Stories (${areaStories.length})</h3>
-    <ul class="story-list">${areaStories.map(s => `<li><button data-story="${s.id}"><b>${esc(s.title.en)}</b>${s.sample ? '<span class="sample-badge">Sample</span>' : ''}<small>${esc(s.location.region ?? '')} · ${esc(s.media.map(m => m.type).join(', '))}</small></button></li>`).join('')}</ul>` : ''}
+    <h3>${t('Stories ({n})', { n: areaStories.length })}</h3>
+    <ul class="story-list">${areaStories.map(s => `<li><button data-story="${s.id}"><b>${esc(storyTitle(s))}</b>${s.sample ? `<span class="sample-badge">${t('Sample')}</span>` : ''}<small>${esc(s.location.region ?? '')} · ${esc(s.media.map(m => m.type).join(', '))}</small></button></li>`).join('')}</ul>` : ''}
 
     ${lawsSection(iso3, name)}
 
-    <h3>Notable women born here</h3>
+    <h3>${t('Notable women born here')}</h3>
     ${total ? `
-    <p class="note">From Wikidata, placed by place of birth.${total > shown ? ` Showing ${fmt(shown)} of ${fmt(total)}: the best documented (most Wikipedia languages), up to ${womenIndex.meta.eraCap} from each era of birth, so earlier centuries aren't crowded out.` : ''} Missing someone? <a href="https://www.wikidata.org/wiki/Wikidata:Introduction" target="_blank" rel="noopener">Add her to Wikidata</a> and she appears here on the next update.</p>
-    <input class="search" type="search" placeholder="Search ${fmt(shown)} women…" id="women-search">
-    <ul class="people" id="women-list"><li class="note">Loading…</li></ul>` : '<p class="note">No women born here have a mapped birthplace on Wikidata yet.</p>'}
+    <p class="note">${t('From Wikidata, placed by place of birth.')}${total > shown ? ` ${t('Showing {a} of {b}: the best documented (most Wikipedia languages), up to {c} from each era of birth, so earlier centuries aren’t crowded out.', { a: fmt(shown), b: fmt(total), c: fmt(womenIndex.meta.eraCap) })}` : ''} ${t('Missing someone?')} ${ext('https://www.wikidata.org/wiki/Wikidata:Introduction', t('Add her to Wikidata'))} ${t('and she appears here on the next update.')}</p>
+    <input class="search" type="search" placeholder="${t('Search {n} women…', { n: fmt(shown) })}" id="women-search">
+    <ul class="people" id="women-list"><li class="note">${t('Loading…')}</li></ul>` : `<p class="note">${t('No women born here have a mapped birthplace on Wikidata yet.')}</p>`}
+
+    ${missingSection(id, iso3, name)}
   `);
   fly(viewOf(id), 1800);
   mountLaw(iso3, name);
-  if (!total) return;
+  mountMissing(id, name);
+  if (!total) { fillMissingDetails([]); return; }
 
   const gen = panelGen; // ignore the result if the panel changed meanwhile
   loadWomen(id).then(list => {
@@ -833,20 +1100,21 @@ function openArea(id: string) {
       const needle = search.value.trim().toLowerCase();
       const inSpan = list.filter(w => aliveIn(w.born, w.died));
       const hits = needle ? inSpan.filter(w => (w.name + ' ' + (w.desc ?? '')).toLowerCase().includes(needle)) : inSpan;
-      const when = state.span.all ? '' : `<li class="note when">${fmt(inSpan.length)} of ${fmt(list.length)} alive in ${esc(spanText())}</li>`;
+      const when = state.span.all ? '' : `<li class="note when">${t('{a} of {b} alive in {span}', { a: fmt(inSpan.length), b: fmt(list.length), span: esc(spanText()) })}</li>`;
       ul.innerHTML = when + (hits.length
-        ? hits.slice(0, 40).map(personRow).join('') + (hits.length > 40 ? `<li class="note">…and ${fmt(hits.length - 40)} more. Search to narrow down.</li>` : '')
-        : `<li class="note">${state.span.all ? 'No matches.' : 'None of the women on the map from here were alive then.'}</li>`);
+        ? hits.slice(0, 40).map(personRow).join('') + (hits.length > 40 ? `<li class="note">${t('…and {n} more. Search to narrow down.', { n: fmt(hits.length - 40) })}</li>` : '')
+        : `<li class="note">${t(state.span.all ? 'No matches.' : 'None of the women on the map from here were alive then.')}</li>`);
     };
     render();
     search.oninput = render;
+    fillMissingDetails(list);
     refreshPanel = () => { if (document.body.contains(ul)) render(); };
   });
 }
 
 /** Re-renders the open panel's women list when the timeline moves (set by openArea). */
 let refreshPanel: (() => void) | null = null;
-const spanText = () => `${fmtYear(state.span.from)}–${state.span.to >= NOW ? 'today' : fmtYear(state.span.to)}`;
+const spanText = () => `${fmtYear(state.span.from)}–${state.span.to >= NOW ? t('today') : fmtYear(state.span.to)}`;
 
 /** Both countries' scores over the years in one chart. Click to pick a year. */
 function dualChart(a: (number | null)[], b: (number | null)[], year: number, names: string[]) {
@@ -855,7 +1123,7 @@ function dualChart(a: (number | null)[], b: (number | null)[], year: number, nam
   const yv = (v: number) => H - 6 - (v / 100) * (H - 12);
   const line = (s: (number | null)[], cls: string) =>
     `<polyline class="${cls}" points="${s.map((v, i) => (v === null ? null : `${x(lawsIndex.from + i).toFixed(1)},${yv(v).toFixed(1)}`)).filter(Boolean).join(' ')}"/>`;
-  return `<svg class="law-chart" viewBox="0 0 ${W} ${H + 14}" data-law-chart role="img" aria-label="Legal equality over time, both countries">
+  return `<svg class="law-chart" viewBox="0 0 ${W} ${H + 14}" data-law-chart role="img" aria-label="${t('Legal equality score over time')}">
     <line x1="0" x2="${W}" y1="${yv(50)}" y2="${yv(50)}" class="lc-grid"/>
     ${line(a, 'lc-line lc-a')}${line(b, 'lc-line lc-b')}
     <line x1="${x(year)}" x2="${x(year)}" y1="0" y2="${H}" class="lc-now"/>
@@ -873,10 +1141,10 @@ function openCompare(a: string, b: string) {
   const iso = ids.map(id => featureById.get(id)!.properties.iso3);
   const law = iso.map(i => laws.countries[i]); // the 2025 newer measure, for the fold-out
   const womenCount = ids.map(id => fmt(womenTotal(id)));
-  const storyCount = ids.map(id => (isPilot(id) ? String(stories.filter(s => s.location.area === id).length) : '–'));
+  const storyCount = ids.map(id => (isPilot(id) ? fmt(stories.filter(s => s.location.area === id).length) : '–'));
   const head = `<div class="cmp-row cmp-head"><span></span><b>${esc(names[0])}</b><b>${esc(names[1])}</b></div>`;
   const row = (label: string, vals: string[], id = '') => `<div class="cmp-row"${id ? ` id="${id}"` : ''}><span>${label}</span><b>${vals[0]}</b><b>${vals[1]}</b></div>`;
-  const scoreCell = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `<i class="v" style="color:${lawColor(v, 1)}">${Math.round(v)}%</i>`);
+  const scoreCell = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `<i class="v" style="color:${lawColor(v, 1)}">${pctOf(v)}</i>`);
   const mark = (v: number | undefined) => (v === undefined ? '–' : v >= 1 ? '<span class="yes">Yes</span>' : v > 0 ? `<span class="part">Partly (${Math.round(v * 100)}%)</span>` : '<span class="no">No</span>');
 
   // The 2025 newer measure, kept as a fold-out.
@@ -891,47 +1159,50 @@ function openCompare(a: string, b: string) {
     : '<p class="note">Not available for both countries.</p>';
 
   showPanel(`
-    <div class="kicker">Comparing</div>
+    <div class="kicker">${t('Comparing')}</div>
     <h2>${esc(names[0])} <span class="muted">&amp;</span> ${esc(names[1])}</h2>
     <div class="cmp">
       ${head}
-      ${row(`Legal equality <span class="law-y">${shownLawYear()}</span>`, iso.map(i => scoreCell(indexAt(i, shownLawYear()))), 'cmp-law-row')}
-      ${row('Women on Wikidata', womenCount)}
-      ${row('Stories', storyCount)}
+      ${row(t('Legal equality {y}', { y: `<span class="law-y">${fmtYear(shownLawYear())}</span>` }), iso.map(i => scoreCell(indexAt(i, shownLawYear()))), 'cmp-law-row')}
+      ${row(t('All women could vote'), ids.map(id => esc(voteText(id) ?? '–')))}
+      ${row(t('Women on Wikidata'), womenCount)}
+      ${row(t('Women’s share of people recorded'), ids.map(id => shareText(recorded(id, ALL))))}
+      ${row(t('Stories'), storyCount)}
     </div>
-    <p class="note">Women on Wikidata = all women born there with a mapped birthplace.${iso.includes('GBR') ? ' World Bank figures for England, Scotland, Wales and Northern Ireland are for the whole United Kingdom.' : ''} ${BASIS}</p>
-    <h3>Laws in <span class="law-y">${shownLawYear()}</span> · World Bank</h3>
+    <p class="note"${rtl ? ' lang="en" dir="ltr"' : ''}>Women on Wikidata = all women born there with a mapped birthplace. Share = women among everyone on Wikidata born there whose sex is recorded. The vote: years in which all women had the right to vote in national elections (${ext(suffrage.meta.url, 'Lexical Index')}).${iso.includes('GBR') ? ' World Bank figures for England, Scotland, Wales and Northern Ireland are for the whole United Kingdom.' : ''}</p>
+    <p class="note">${BASIS}</p>
+    <h3>${t('Laws in {y} · World Bank', { y: `<span class="law-y">${fmtYear(shownLawYear())}</span>` })}</h3>
     ${yearControls()}
-    <div class="cmp-law"><p class="note">Loading…</p></div>
-    <details class="law-2025"><summary>The World Bank's newer 2025 measure</summary>${newer}</details>
+    <div class="cmp-law"><p class="note">${t('Loading…')}</p></div>
+    <details class="law-2025"><summary>${t('The World Bank’s newer 2025 measure')}</summary><div${rtl ? ' lang="en" dir="ltr"' : ''}>${newer}</div></details>
   `);
 
   const gen = panelGen;
   Promise.all(iso.map(loadLawDetail)).then(([da, db]) => {
     const el = body.querySelector<HTMLElement>('.cmp-law');
     if (!el || panelGen !== gen) return;
-    if (!da || !db) { el.innerHTML = '<p class="note">The World Bank has no yearly data for one of these countries.</p>'; return; }
+    if (!da || !db) { el.innerHTML = `<p class="note">${t('The World Bank has no yearly data for one of these countries.')}</p>`; return; }
     const render = () => {
       if (!document.body.contains(el)) return;
       const y = shownLawYear();
       const [A, B] = [lawAt(da, y), lawAt(db, y)];
       const areaRows = lawsIndex.areas.map((area, ai) => {
         const bar = (v: number | null, i: number) =>
-          `<div class="dual"><small>${esc(names[i])}</small><div class="area-bar"><i style="width:${v ?? 0}%;background:${v === null ? 'transparent' : lawColor(v, 1)}"></i></div><span>${v === null ? '–' : Math.round(v)}</span></div>`;
-        return `<div class="cmp-area"><div class="cmp-area-name">${esc(area)}</div>${bar(A.areas[ai][1], 0)}${bar(B.areas[ai][1], 1)}</div>`;
+          `<div class="dual"><small>${esc(names[i])}</small><div class="area-bar"><i style="width:${v ?? 0}%;background:${v === null ? 'transparent' : lawColor(v, 1)}"></i></div><span>${v === null ? '–' : fmt(Math.round(v))}</span></div>`;
+        return `<div class="cmp-area"><div class="cmp-area-name">${esc(t(area))}</div>${bar(A.areas[ai][1], 0)}${bar(B.areas[ai][1], 1)}</div>`;
       }).join('');
       const diffs = A.answers.filter((q, qi) => q.score !== B.answers[qi].score);
       el.innerHTML = `
         ${carriedNote(y)}
         ${dualChart(da.index, db.index, y, names)}
-        <h3>By area</h3>
+        <h3>${t('By area')}</h3>
         <div class="cmp-areas">${areaRows}</div>
-        <h3>Where the law differed in ${y} (${diffs.length})</h3>
+        <h3>${t('Where the law differed in {y} ({n})', { y, n: diffs.length })}</h3>
         ${diffs.length
-          ? `<ul class="diffs">${diffs.map(q => `<li><span class="area-tag">${esc(q.area)}</span>${esc(q.text)}<div class="diff-marks">${esc(names[0])}: ${answerMark(q.score)}${q.since && q.since > lawsIndex.from ? ` <small>since ${q.since}</small>` : ''} · ${esc(names[1])}: ${answerMark(B.answers[q.qi].score)}${B.answers[q.qi].since! > lawsIndex.from ? ` <small>since ${B.answers[q.qi].since}</small>` : ''}</div></li>`).join('')}</ul>`
-          : `<p class="note">In ${y} their laws matched on every question the World Bank asks.</p>`}`;
+          ? `<ul class="diffs">${diffs.map(q => `<li><span class="area-tag">${area(q.area)}</span>${en(q.text)}<div class="diff-marks">${esc(names[0])}: ${answerMark(q.score)}${q.since && q.since > lawsIndex.from ? ` <small>${t('since {y}', { y: q.since })}</small>` : ''} · ${esc(names[1])}: ${answerMark(B.answers[q.qi].score)}${B.answers[q.qi].since! > lawsIndex.from ? ` <small>${t('since {y}', { y: B.answers[q.qi].since! })}</small>` : ''}</div></li>`).join('')}</ul>`
+          : `<p class="note">${t('In {y} their laws matched on every question the World Bank asks.', { y })}</p>`}`;
       const r = document.getElementById('cmp-law-row');
-      if (r) r.innerHTML = `<span>Legal equality <span class="law-y">${y}</span></span><b>${scoreCell(A.index)}</b><b>${scoreCell(B.index)}</b>`;
+      if (r) r.innerHTML = `<span>${t('Legal equality {y}', { y: `<span class="law-y">${fmtYear(y)}</span>` })}</span><b>${scoreCell(A.index)}</b><b>${scoreCell(B.index)}</b>`;
       syncYearControls();
     };
     render();
@@ -955,37 +1226,41 @@ function openCompare(a: string, b: string) {
 /** Occupations, Persian name and Wikipedia links come live from Wikidata when a card opens. */
 async function wikidataExtras(id: string) {
   const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&action=wbgetentities';
-  const j = await fetch(`${api}&ids=${id}&props=labels|claims|sitelinks&languages=fa`).then(r => r.json());
+  const j = await fetch(`${api}&ids=${id}&props=labels|descriptions|claims|sitelinks&languages=fa|ps`).then(r => r.json());
   const e = j.entities?.[id] ?? {};
   const occIds: string[] = (e.claims?.P106 ?? []).map((c: any) => c.mainsnak?.datavalue?.value?.id).filter(Boolean).slice(0, 4);
   let occ: string[] = [];
   if (occIds.length) {
-    const o = await fetch(`${api}&ids=${occIds.join('|')}&props=labels&languages=en`).then(r => r.json());
-    occ = occIds.map(q => o.entities?.[q]?.labels?.en?.value).filter(Boolean);
+    const o = await fetch(`${api}&ids=${occIds.join('|')}&props=labels&languages=en|${lang}`).then(r => r.json());
+    occ = occIds.map(q => o.entities?.[q]?.labels?.[lang]?.value ?? o.entities?.[q]?.labels?.en?.value).filter(Boolean);
   }
   return {
-    nameFa: e.labels?.fa?.value as string | undefined,
+    nameFa: (e.labels?.[lang === 'ps' ? 'ps' : 'fa']?.value ?? e.labels?.fa?.value) as string | undefined,
+    desc: lang === 'en' ? undefined : (e.descriptions?.[lang]?.value as string | undefined),
     occ,
-    enwiki: e.sitelinks?.enwiki?.title as string | undefined,
-    fawiki: e.sitelinks?.fawiki?.title as string | undefined,
+    // Wikipedias to read her on, the interface language's first.
+    wikis: (lang === 'ps' ? ['ps', 'fa', 'en'] : lang === 'fa' ? ['fa', 'en'] : ['en', 'fa'])
+      .map(l => ({ l, title: e.sitelinks?.[`${l}wiki`]?.title as string | undefined }))
+      .filter(w => w.title) as { l: string; title: string }[],
   };
 }
 
 async function openWoman(w: Woman) {
   setSpin(false);
   showPanel(`
-    <div class="kicker"><button class="ghost" data-back="${w.area}">← Back</button></div>
-    <h2>${esc(w.name)}</h2>
-    <p class="muted" dir="rtl" lang="fa" id="name-fa" hidden></p>
+    <div class="kicker"><button class="ghost" data-back="${w.area}">${t('← Back')}</button></div>
+    <h2>${en(w.name)}</h2>
+    <p class="muted" dir="rtl" lang="${lang === 'ps' ? 'ps' : 'fa'}" id="name-fa" hidden></p>
     <p class="muted">${esc([lifespan(w), nameOf(w.area)].filter(Boolean).join(' · '))}</p>
     ${w.img ? `<img class="portrait" alt="${esc(w.name)}" src="${commonsThumb(w.img, 480)}">` : ''}
     <div class="tags" id="occ"></div>
-    <div class="summary" id="summary">${esc(w.desc ?? '')}</div>
+    <div class="summary" id="summary">${en(w.desc ?? '')}</div>
     <div class="links" id="links">
-      <a href="https://www.wikidata.org/wiki/${w.id}" target="_blank" rel="noopener">Improve on Wikidata</a>
+      ${ext(`https://www.wikidata.org/wiki/${w.id}`, t('Improve on Wikidata'))}
     </div>
-    ${w.img ? `<p class="note" style="margin-top:14px">Image: <a href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(w.img)}" target="_blank" rel="noopener">Wikimedia Commons</a> (see file page for author and licence)</p>` : ''}
-  `);
+    ${w.img ? `<p class="note" style="margin-top:14px">${t('Image:')} ${ext(`https://commons.wikimedia.org/wiki/File:${encodeURIComponent(w.img)}`, 'Wikimedia Commons')} ${t('(see file page for author and licence)')}</p>` : ''}
+  `, w.id);
+  syncHash();
   fly({ lat: w.lat, lng: w.lng, altitude: Math.min(globe.pointOfView().altitude, 0.4) }, 1200);
 
   const gen = panelGen;
@@ -997,18 +1272,20 @@ async function openWoman(w: Woman) {
     summary.dataset.for = w.id;
     if (x.nameFa && x.nameFa !== w.name) Object.assign(document.getElementById('name-fa')!, { hidden: false, textContent: x.nameFa });
     document.getElementById('occ')!.innerHTML = x.occ.map(o => `<span class="tag">${esc(o)}</span>`).join('');
-    const lang = x.enwiki ? 'en' : x.fawiki ? 'fa' : null;
-    const title = x.enwiki ?? x.fawiki;
-    document.getElementById('links')!.insertAdjacentHTML('afterbegin', title
-      ? `<a href="https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title)}" target="_blank" rel="noopener">Read on Wikipedia</a>`
-      : '<span class="muted">No Wikipedia article in English or Persian yet</span>');
-    if (!title) return;
-    const r = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+    if (x.desc) summary.textContent = x.desc;
+    const wiki = x.wikis[0];
+    const own = wiki && (lang === 'en' || wiki.l === lang);
+    document.getElementById('links')!.insertAdjacentHTML('afterbegin',
+      (wiki ? ext(`https://${wiki.l}.wikipedia.org/wiki/${encodeURIComponent(wiki.title)}`, t('Read on Wikipedia')) : '') +
+      (!own ? ` <span class="muted">${t('No Wikipedia article in this language yet')}</span>` : ''));
+    if (!wiki) return;
+    const r = await fetch(`https://${wiki.l}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wiki.title)}`);
     if (!r.ok || summary.dataset.for !== w.id || !summary.isConnected) return;
     const j = await r.json();
     if (j.extract) {
-      if (lang === 'fa') Object.assign(summary, { dir: 'rtl', lang: 'fa' });
-      summary.innerHTML = `<p>${esc(j.extract)}</p><p class="note">Summary from Wikipedia (CC BY-SA 4.0)</p>`;
+      const isRtl = wiki.l === 'fa' || wiki.l === 'ps';
+      Object.assign(summary, { dir: isRtl ? 'rtl' : 'ltr', lang: wiki.l });
+      summary.innerHTML = `<p>${esc(j.extract)}</p><p class="note">${t('Summary from Wikipedia (CC BY-SA 4.0)')}</p>`;
     }
   } catch { /* offline: keep the Wikidata description */ }
 }
@@ -1017,15 +1294,16 @@ function openStory(s: Story) {
   setSpin(false);
   const [lng, lat] = s.location.point;
   const m = s.media[0];
-  const mediaLabel = m ? { video: 'Video interview', audio: 'Audio story', text: 'Written testimony' }[m.type] : 'Story';
+  const mediaLabel = t(m ? { video: 'Video interview', audio: 'Audio story', text: 'Written testimony' }[m.type] : 'Story');
   showPanel(`
-    <div class="kicker"><button class="ghost" data-back="${s.location.area}">← Back</button></div>
-    <h2>${esc(s.title.en)}${s.sample ? '<span class="sample-badge">Sample</span>' : ''}</h2>
-    <p class="muted">${esc(s.narrator.display_name)} · ${esc(s.location.region ?? PILOT_NAMES[s.location.area])}${s.narrator.anonymous ? ' · location shown by region only' : ''}</p>
-    <div class="media-placeholder ${m?.type ?? ''}"><div><b>${mediaLabel}</b>${s.sample ? 'Recording to come' : ''}${m?.voice_altered ? '<br>Voice altered to protect the narrator' : ''}</div></div>
+    <div class="kicker"><button class="ghost" data-back="${s.location.area}">${t('← Back')}</button></div>
+    <h2>${esc(storyTitle(s))}${s.sample ? `<span class="sample-badge">${t('Sample')}</span>` : ''}</h2>
+    <p class="muted">${esc(s.narrator.display_name)} · ${esc(s.location.region ?? nameOf(s.location.area))}${s.narrator.anonymous ? ` · ${t('location shown by region only')}` : ''}</p>
+    <div class="media-placeholder ${m?.type ?? ''}"><div><b>${mediaLabel}</b>${s.sample ? t('Recording to come') : ''}${m?.voice_altered ? `<br>${t('Voice altered to protect the narrator')}` : ''}</div></div>
     <div class="tags">${s.topics.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
-    <div>${s.html}</div>
-  `);
+    <div${rtl && s.language.startsWith('en') ? ' lang="en" dir="ltr"' : ''}>${s.html}</div>
+  `, s.id);
+  syncHash();
   fly({ lat, lng, altitude: 0.3 }, 1200);
 }
 
@@ -1055,4 +1333,7 @@ body.addEventListener('click', e => {
   timeline.setLawYear(lawsIndex.from + ((e.clientX - r.left) / r.width) * (lawsIndex.to - lawsIndex.from));
 });
 
+if (location.hash.length > 1) await applyHash();
 $('#loading').classList.add('done');
+// First visit: now that the globe is visible, the scribe writes the "non" in (see index.astro).
+document.querySelector('.brand-name.scribe-wait')?.classList.replace('scribe-wait', 'scribe');

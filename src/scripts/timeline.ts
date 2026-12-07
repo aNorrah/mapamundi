@@ -8,16 +8,20 @@
  * A small marker (▼) above the track shows which year's laws the map is showing. It can be
  * dragged on its own, anywhere law data exists inside the window; the window's edges push it.
  *
+ * Thin pink lines mark events for the selected countries (the year women won the vote).
+ *
  * The axis is logarithmic in "years before now", so recent centuries get room: on a straight
  * line, 4,500 years would squeeze the whole 20th century into a few pixels.
  */
+import { t, fmtYear } from './i18n';
+export { fmtYear };
+
 export type Span = { from: number; to: number; all: boolean };
 
 type Histogram = { from: number; step: number; alive: number[] };
 
 const K = 60; // log offset in years: how much the most recent decades are spread out
 
-export const fmtYear = (y: number) => (y < 0 ? `${Math.round(-y)} BCE` : `${Math.round(y)}`);
 
 export function createTimeline(root: HTMLElement, opts: {
   min: number;
@@ -34,21 +38,23 @@ export function createTimeline(root: HTMLElement, opts: {
   const xOf = (y: number) => 1 - (Math.log(max - y + K) - L0) / (L1 - L0);
   const yearAt = (x: number) => max + K - Math.exp(L0 + (1 - Math.min(1, Math.max(0, x))) * (L1 - L0));
 
+  // Time runs left to right in every language, so the track keeps its direction in Dari and Pashto.
   root.innerHTML = `
     <div class="tl-head">
       <span class="tl-label" aria-live="polite"></span>
       <span class="tl-count"></span>
-      <button class="tl-reset" type="button" hidden>Show all time</button>
+      <button class="tl-reset" type="button" hidden>${t('Show all time')}</button>
     </div>
-    <div class="tl-track">
-      <div class="tl-law" role="slider" tabindex="0" aria-label="Year of laws shown on the map"><span class="tl-law-label"></span></div>
+    <div class="tl-track" dir="ltr">
+      <div class="tl-law" role="slider" tabindex="0" aria-label="${t('Year of laws shown on the map')}"><span class="tl-law-label"></span></div>
+      <div class="tl-marks" aria-hidden="true"></div>
       <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-hist-all"/></svg>
       <div class="tl-window">
-        <div class="tl-handle tl-from" role="slider" tabindex="0" aria-label="Start year"></div>
-        <div class="tl-handle tl-to" role="slider" tabindex="0" aria-label="End year"></div>
+        <div class="tl-handle tl-from" role="slider" tabindex="0" aria-label="${t('Start year')}"></div>
+        <div class="tl-handle tl-to" role="slider" tabindex="0" aria-label="${t('End year')}"></div>
       </div>
     </div>
-    <div class="tl-ticks" aria-hidden="true"></div>`;
+    <div class="tl-ticks" dir="ltr" aria-hidden="true"></div>`;
   const q = <T extends Element>(s: string) => root.querySelector(s) as T;
   const track = q<HTMLElement>('.tl-track'), win = q<HTMLElement>('.tl-window');
   const hFrom = q<HTMLElement>('.tl-from'), hTo = q<HTMLElement>('.tl-to');
@@ -69,7 +75,7 @@ export function createTimeline(root: HTMLElement, opts: {
     const svg = q<SVGSVGElement>('.tl-hist');
     svg.setAttribute('viewBox', '0 0 1 1');
     q('.tl-hist-all').setAttribute('d', d);
-    svg.insertAdjacentHTML('afterbegin', '<title>Women on Wikidata alive in each decade (log scale)</title>');
+    svg.insertAdjacentHTML('afterbegin', `<title>${t('Women on Wikidata alive in each decade (log scale)')}</title>`);
   }
 
   // Ticks, thinned so labels never collide.
@@ -80,8 +86,8 @@ export function createTimeline(root: HTMLElement, opts: {
     ticks.innerHTML = [-2000, -1000, -500, 0, 500, 1000, 1500, 1700, 1800, 1900, 1950, 2000]
       .filter(y => y > min && y < max)
       .map(y => ({ y, px: xOf(y) * w }))
-      .filter(t => (t.px - last >= 64 ? ((last = t.px), true) : false))
-      .map(t => `<span style="left:${t.px}px">${t.y === 0 ? '0' : fmtYear(t.y)}</span>`)
+      .filter(k => (k.px - last >= 64 ? ((last = k.px), true) : false))
+      .map(k => `<span style="left:${k.px}px">${fmtYear(k.y)}</span>`)
       .join('');
   };
 
@@ -101,7 +107,7 @@ export function createTimeline(root: HTMLElement, opts: {
     law.hidden = next === null;
     if (next !== null) {
       law.style.left = `${xOf(next) * 100}%`;
-      lawLabel.textContent = `Laws ${next}`;
+      lawLabel.textContent = t('Laws {y}', { y: next });
       law.setAttribute('aria-valuenow', String(next));
     }
     if (next !== lawYear) {
@@ -116,7 +122,7 @@ export function createTimeline(root: HTMLElement, opts: {
     win.style.width = `${(xOf(to) - xOf(from)) * 100}%`;
     const all = isAll();
     root.classList.toggle('narrowed', !all);
-    label.textContent = all ? 'All time' : `${fmtYear(from)} – ${to >= max - 0.5 ? 'today' : fmtYear(to)}`;
+    label.textContent = all ? t('All time') : `${fmtYear(from)} – ${to >= max - 0.5 ? t('today') : fmtYear(to)}`;
     reset.hidden = all;
     hFrom.setAttribute('aria-valuenow', String(Math.round(from)));
     hFrom.setAttribute('aria-valuetext', fmtYear(from));
@@ -212,6 +218,19 @@ export function createTimeline(root: HTMLElement, opts: {
       placeLaw(y); // announces the change if the year moved
     },
     get lawYear() { return lawYear; },
+    /** Set the window (e.g. from a shared link). */
+    setSpan(a: number, b: number) {
+      from = clamp(Math.min(a, b), min, max - minSpan);
+      to = clamp(Math.max(b, from + minSpan), from + minSpan, max);
+      update();
+    },
+    /** Mark years on the axis (e.g. when women won the vote in the selected countries). */
+    setMarks(marks: { year: number; label: string }[]) {
+      q<HTMLElement>('.tl-marks').innerHTML = marks
+        .filter(m => m.year >= min && m.year <= max)
+        .map((m, i) => `<span class="tl-mark${i % 2 ? ' alt' : ''}" style="left:${xOf(m.year) * 100}%" title="${m.label.replace(/"/g, '&quot;')}"><b>${m.label.replace(/</g, '&lt;')}</b></span>`)
+        .join('');
+    },
     /** Show how many of something are in the window, next to the years. */
     setCount(text: string) { count.textContent = text; },
   };

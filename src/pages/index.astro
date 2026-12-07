@@ -6,29 +6,46 @@ import Base from '../layouts/Base.astro';
 
   <header class="topbar">
     <div class="brand">
-      <span class="brand-name" title="Latin: the map that does not deceive">Mappa Non Fallax</span>
-      <span class="badge">Prototype</span>
+      <!-- The "non" is a scribe's correction: inserted above the line with a caret, as copyists
+           fixed manuscripts. The map that lied is corrected. It writes itself in on a first visit. -->
+      <span class="brand-name" title="Latin: the map that does not deceive">
+        <span class="sr-only">Mappa Non Fallax</span>
+        <span class="brand-words" aria-hidden="true">Mappa<span class="ins"><svg class="caret" viewBox="0 0 12 10"><path d="M1.2 9.2 Q3.6 5.6 6.1 1 Q8.3 5.4 10.9 9.4" pathLength="1" /></svg><span class="non">non</span></span>Fallax</span>
+      </span>
+      <script is:inline>
+        // First visit only (and not for people who prefer less motion): hold the "non" back until
+        // the globe has loaded, then the app writes it in. Every later visit shows the finished title.
+        try {
+          if (!localStorage.getItem('scribed') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            document.querySelector('.brand-name').classList.add('scribe-wait');
+            localStorage.setItem('scribed', '1');
+          }
+        } catch (e) {}
+      </script>
+      <span class="badge" data-i18n>Prototype</span>
     </div>
     <div class="selection" id="selection" aria-live="polite" hidden></div>
     <div class="light-switch" role="group" aria-label="Lighting">
-      <button data-light="night" aria-pressed="true" title="City lights at night"><span aria-hidden="true">☾</span><span class="lbl">Night</span></button>
-      <button data-light="now" aria-pressed="false" title="Day and night as they are right now"><span aria-hidden="true">◐</span><span class="lbl">Now</span></button>
-      <button data-light="day" aria-pressed="false" title="Daylight everywhere"><span aria-hidden="true">☀</span><span class="lbl">Day</span></button>
+      <button data-light="night" aria-pressed="true" title="City lights at night"><span aria-hidden="true">☾</span><span class="lbl" data-i18n>Night</span></button>
+      <button data-light="now" aria-pressed="false" title="Day and night as they are right now"><span aria-hidden="true">◐</span><span class="lbl" data-i18n>Now</span></button>
+      <button data-light="day" aria-pressed="false" title="Daylight everywhere"><span aria-hidden="true">☀</span><span class="lbl" data-i18n>Day</span></button>
     </div>
     <div class="layers" role="group" aria-label="Layers">
-      <label class="chip"><input type="checkbox" data-layer="laws" checked /> <span class="dot laws"></span>Laws</label>
-      <label class="chip"><input type="checkbox" data-layer="women" checked /> <span class="dot women"></span>Women</label>
-      <label class="chip"><input type="checkbox" data-layer="stories" checked /> <span class="dot stories"></span>Stories</label>
+      <label class="chip"><input type="checkbox" data-layer="laws" checked /> <span class="dot laws"></span><span data-i18n>Laws</span></label>
+      <label class="chip"><input type="checkbox" data-layer="women" checked /> <span class="dot women"></span><span data-i18n>Women</span></label>
+      <label class="chip"><input type="checkbox" data-layer="stories" checked /> <span class="dot stories"></span><span data-i18n>Stories</span></label>
     </div>
+    <div class="lang-switch" role="group" aria-label="Language" id="lang-switch"></div>
   </header>
 
   <section class="intro" id="intro">
     <button class="close intro-close" id="intro-close" aria-label="Close introduction">×</button>
-    <h1>The world, through women’s eyes</h1>
-    <p>The colour of each country shows how equal its laws are for women. The dots are notable women born there. The markers in England and Afghanistan show where recorded stories will appear; these are samples for now.</p>
-    <p class="intro-hint">Click a country to explore it. Click a second to compare the two.</p>
+    <h1 data-i18n>The world, through women’s eyes</h1>
+    <p data-i18n>The colour of each country shows how equal its laws are for women. The dots are notable women born there. The markers in England and Afghanistan show where recorded stories will appear; these are samples for now.</p>
+    <p class="intro-hint" data-i18n>Click a country to explore it. Click a second to compare the two.</p>
+    <p class="intro-draft" id="intro-draft" hidden></p>
     <div class="intro-actions">
-      <button class="ghost" data-select="ENG,AFG">Try it: England and Afghanistan</button>
+      <button class="ghost" data-select="ENG,AFG" data-i18n>Try it: England and Afghanistan</button>
     </div>
   </section>
 
@@ -45,9 +62,12 @@ import Base from '../layouts/Base.astro';
 
   <section class="timeline" id="timeline" aria-label="Timeline"></section>
 
-  <footer class="credits-link"><a href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/credits`}>Sources &amp; credits</a></footer>
+  <footer class="credits-link">
+    <a href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/credits`} data-i18n>Sources &amp; credits</a>
+    {__SOURCE_URL__ && <> · <a href={__SOURCE_URL__} data-i18n>Source code</a></>}
+  </footer>
 
-  <div class="loading" id="loading">Loading the world…</div>
+  <div class="loading" id="loading" data-i18n>Loading the world…</div>
 
   <script>
     import '../scripts/app.ts';
