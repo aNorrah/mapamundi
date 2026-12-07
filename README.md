@@ -2,11 +2,11 @@
 
 **Live:** https://anorrah.github.io/mapamundi/
 
-*The map that does not deceive.* An independent open-data prototype of a globe of women's knowledge.
+An independent open-data prototype of a globe of women's knowledge.
 
-The idea is inspired by Sandi Toksvig's Mappa Mundi project, but this is not that project and is not affiliated with it or endorsed by it. The different name is deliberate, so the two aren't confused.
+The idea is inspired by watching an interview with Sandi Toksvig, where she spoke of the Mappa Mundi project https://www.lcfi.ac.uk/research/project/mappa-mundi, but this is not that project and is not affiliated with it or endorsed by it. The different name is deliberate, so the two aren't confused... and to sneak in a few puns.
 
-A spinning globe of women's knowledge. Laws and notable women cover every country; the first (sample) stories are from **England** and **Afghanistan**. See [SPEC.md](SPEC.md) for the full plan.
+A spinning globe of women's knowledge. Laws and notable women cover every country. See [SPEC.md](SPEC.md) for the full plan.
 
 ## Run it
 
