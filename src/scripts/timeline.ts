@@ -60,7 +60,8 @@ export function createTimeline(root: HTMLElement, opts: {
     <div class="tl-track" dir="ltr">
       <div class="tl-law" role="slider" tabindex="0" aria-label="${t('Year of laws shown on the map')}"><span class="tl-law-label"></span></div>
       <div class="tl-marks" aria-hidden="true"></div>
-      <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-share-fill"/><line class="tl-parity" x1="0" x2="1"/><path class="tl-share"/><path class="tl-share-thin"/><line class="tl-hover" y1="0" y2="1"/></svg>
+      <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-share-fill"/><line class="tl-parity" x1="0" x2="1"/><path class="tl-share"/><path class="tl-share-thin"/></svg>
+      <div class="tl-hover"></div>
       <span class="tl-parity-label" aria-hidden="true">${digits('50%')}</span>
       <div class="tl-window">
         <div class="tl-handle tl-from" role="slider" tabindex="0" aria-label="${t('Start year')}"></div>
@@ -230,7 +231,9 @@ export function createTimeline(root: HTMLElement, opts: {
     if (d && lawYear !== null) { placeLaw(lawYear + d); e.preventDefault(); }
   });
   // Hover: a hairline, and the numbers for that decade in place of the window's summary.
-  const hover = q<SVGLineElement>('.tl-hover');
+  // The hairline is a plain element over the graph, not part of the SVG: changing the SVG on
+  // every mouse move made browsers repaint the stretched graph in pieces, erasing parts of it.
+  const hover = q<HTMLElement>('.tl-hover');
   let countText = '';
   const decadeText = (y: number) => {
     const d = Math.floor(y / 10) * 10;
@@ -250,9 +253,8 @@ export function createTimeline(root: HTMLElement, opts: {
   track.addEventListener('pointermove', e => {
     if (drag || lawDrag || e.pointerType === 'touch') return;
     const x = Math.min(1, Math.max(0, xAt(e)));
-    hover.setAttribute('x1', String(x));
-    hover.setAttribute('x2', String(x));
-    hover.style.display = 'inline';
+    hover.style.left = `${x * 100}%`;
+    hover.style.display = 'block';
     count.textContent = decadeText(yearAt(x));
     count.classList.add('hovering');
   });
