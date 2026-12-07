@@ -5,6 +5,7 @@ narrator: { display_name: "Anonymous", anonymous: true }
 location: { area: AFG, region: "Kabul", point: [69.17, 34.53], precision: region }
 language: fa-AF
 media: [{ type: text }]
+period: { from: 2021 }
 topics: [work, entrepreneurship]
 status: published
 ---

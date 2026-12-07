@@ -2,13 +2,18 @@
  * Notable women for every country, from Wikidata (CC0), placed by place of birth.
  *
  * Wikidata has ~900k women with a mapped birthplace, far too many to draw. So for each
- * country on the map we keep the CAP best-documented women (most Wikipedia language
- * editions), and separately record the full total so the panel can say "X on Wikidata".
+ * country on the map we keep the best-documented women (most Wikipedia language editions),
+ * up to ERA_CAP per era. A single cap would be almost all modern women (most notable women
+ * on Wikidata were born after 1950), leaving the timeline's past empty for the wrong reason.
+ * The full total is recorded separately so the panel can say "X on Wikidata".
+ *
+ * timeline.json counts every woman with articles in 3+ languages alive in each decade:
+ * the real shape of who Wikidata remembers, drawn behind the timeline slider.
  *
  * Uses the QLever Wikidata endpoint (same data as query.wikidata.org, much faster for
  * bulk queries). QLever rations query time per client, so queries retry with backoff.
  *
- *  women/index.json  – { meta, countries: { id: { total, shown } }, points: { id: [lat, lng, …] } }
+ *  women/index.json  – { meta, countries: { id: { total, shown } }, points: { id: [lat, lng, born, died, …] } }
  *  women/<id>.json   – details for that country, in the same order as its points
  *
  * Country = the birthplace's country (P17 → ISO 3166 alpha-3). The UK is split into England,
@@ -20,7 +25,13 @@ import { CACHE, cached, readJSON, writeJSON, OUT } from './lib.ts';
 
 const ENDPOINT = 'https://qlever.dev/api/wikidata';
 const NE = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson';
-const CAP = 1000;
+const CAP = 1000; // countries with fewer well-documented women than this get everyone
+/** Women kept per country per era (by birth year), so the past isn't crowded out. */
+const ERAS: [string, number, number][] = [['before 1800', -Infinity, 1800], ['1800s', 1800, 1900], ['1900–1949', 1900, 1950], ['1950 on', 1950, Infinity]];
+const ERA_CAP = 500;
+const UNKNOWN_CAP = 100; // no birth year: kept, but only shown when the whole timeline is selected
+/** When a death year is missing: assume alive if born since 1926, else a lifespan of 80 years. */
+export const deathOrEstimate = (born: number, died: number | null) => died ?? (born >= 1926 ? new Date().getFullYear() : born + 80);
 const UA = 'mapamundi-prototype/0.1 (open-data research prototype)';
 
 const PREFIXES = `
@@ -204,8 +215,9 @@ Object.assign(totals, ukTotals);
 
 // ---------- 2. details: well-documented everywhere, plus everyone in smaller countries ----------
 const small = [...new Set(counts.map(r => lit(r.iso)!))].filter(iso => !enough.has(iso) && iso !== 'GBR');
+const wellKnown = await tsv(detailQuery('FILTER(?sl >= 3)'), 'women with ≥3 Wikipedia languages');
 const rows = [
-  ...(await tsv(detailQuery('FILTER(?sl >= 3)'), 'women with ≥3 Wikipedia languages')),
+  ...wellKnown,
   ...(await tsv(detailQuery(`FILTER(?sl < 3) FILTER(?iso IN (${small.map(i => `"${i}"`).join(',')}))`), 'remaining women in smaller countries')),
 ];
 
@@ -240,8 +252,9 @@ const index: any = {
     source: 'Wikidata (CC0), placed by place of birth',
     endpoint: ENDPOINT,
     fetched: new Date().toISOString().slice(0, 10),
-    cap: CAP,
-    note: `Per country: the ${CAP} women with articles in the most Wikipedia languages. "total" counts all women on Wikidata born there.`,
+    eraCap: ERA_CAP,
+    eras: ERAS.map(e => e[0]),
+    note: `Per country and era of birth (${ERAS.map(e => e[0]).join(', ')}): up to ${ERA_CAP} women with articles in the most Wikipedia languages. "total" counts all women on Wikidata born there.`,
   },
   countries: {},
   points: {},
@@ -249,11 +262,33 @@ const index: any = {
 let shown = 0;
 for (const [fid, list] of byFeature) {
   list.sort((a, b) => b.sl - a.sl);
-  const keep = list.slice(0, CAP);
+  const keep = [
+    ...ERAS.flatMap(([, from, to]) => list.filter(w => w.born !== null && w.born >= from && w.born < to).slice(0, ERA_CAP)),
+    ...list.filter(w => w.born === null).slice(0, UNKNOWN_CAP),
+  ].sort((a, b) => b.sl - a.sl);
   shown += keep.length;
   index.countries[fid] = { total: Math.max(totals[fid] ?? 0, keep.length), shown: keep.length };
-  index.points[fid] = keep.flatMap(w => [w.lat, w.lng]);
+  index.points[fid] = keep.flatMap(w => [w.lat, w.lng, w.born, w.died]);
   writeJSON(`women/${fid}.json`, keep);
 }
 writeJSON('women/index.json', index);
+
+// ---------- 4. timeline: how many well-documented women were alive in each decade ----------
+const FROM = -2500, STEP = 10, NOW = new Date().getFullYear();
+const alive = new Array(Math.ceil((NOW - FROM) / STEP) + 1).fill(0);
+const counted = new Set<string>();
+let noYear = 0;
+for (const r of wellKnown) {
+  const id = qid(r.p);
+  if (!id || counted.has(id)) continue;
+  counted.add(id);
+  const born = year(r.born);
+  if (born === null || born < FROM) { noYear++; continue; }
+  const end = Math.min(NOW, deathOrEstimate(born, year(r.died)));
+  for (let i = Math.floor((born - FROM) / STEP); i <= Math.floor((end - FROM) / STEP); i++) alive[i]++;
+}
+writeJSON('timeline.json', {
+  meta: { source: 'Wikidata (CC0)', note: 'Women with articles in 3+ Wikipedia languages and a mapped birthplace, counted in every decade they were alive. Missing death years: alive if born since 1926, else 80 years.', women: counted.size, withoutBirthYear: noYear },
+  from: FROM, step: STEP, alive,
+});
 console.log(`  ${byFeature.size} countries, ${shown} women shown; ENG ${index.countries.ENG?.shown}/${index.countries.ENG?.total}, AFG ${index.countries.AFG?.shown}/${index.countries.AFG?.total}`);

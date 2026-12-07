@@ -5,6 +5,7 @@ narrator: { display_name: "Sample narrator", anonymous: false }
 location: { area: ENG, region: "London", point: [-0.13, 51.51], precision: city }
 language: en
 media: [{ type: video }]
+period: { from: 1958, to: 2008 }
 topics: [work, pay]
 status: published
 ---

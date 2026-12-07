@@ -5,6 +5,7 @@ narrator: { display_name: "Sample narrator", anonymous: false }
 location: { area: AFG, region: "Balkh", point: [67.11, 36.71], precision: region }
 language: fa-AF
 media: [{ type: video }]
+period: { from: 2021 }
 topics: [media, exile]
 status: published
 ---

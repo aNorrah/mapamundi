@@ -5,6 +5,7 @@ narrator: { display_name: "Anonymous", anonymous: true }
 location: { area: AFG, region: "Herat", point: [62.2, 34.35], precision: region }
 language: fa-AF
 media: [{ type: audio, voice_altered: true }]
+period: { from: 2021 }
 topics: [education]
 status: published
 ---

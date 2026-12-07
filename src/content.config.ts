@@ -31,6 +31,9 @@ const stories = defineCollection({
         )
         .default([]),
       topics: z.array(z.string()).default([]),
+      // The years the story is about (not when it was recorded); `to` left out = still ongoing.
+      // Used by the timeline: a story shows while its period overlaps the selected years.
+      period: z.object({ from: z.number().int(), to: z.number().int().optional() }).optional(),
       consent_ref: z.string().optional(), // ID only; consent records live outside this repo
       license: z.string().default('CC BY-NC-ND 4.0'),
       status: z.enum(['draft', 'review', 'published']),
