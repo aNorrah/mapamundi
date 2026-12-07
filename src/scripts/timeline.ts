@@ -60,7 +60,7 @@ export function createTimeline(root: HTMLElement, opts: {
     <div class="tl-track" dir="ltr">
       <div class="tl-law" role="slider" tabindex="0" aria-label="${t('Year of laws shown on the map')}"><span class="tl-law-label"></span></div>
       <div class="tl-marks" aria-hidden="true"></div>
-      <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-share-fill"/><line class="tl-parity" x1="0" x2="1"/><path class="tl-share"/><path class="tl-share-thin"/></svg>
+      <svg class="tl-hist" aria-hidden="true"><path class="tl-share-fill"/><line class="tl-parity" x1="0"/><path class="tl-share"/><path class="tl-share-thin"/></svg>
       <div class="tl-hover"></div>
       <span class="tl-parity-label" aria-hidden="true">${digits('50%')}</span>
       <div class="tl-window">
@@ -77,9 +77,27 @@ export function createTimeline(root: HTMLElement, opts: {
 
   // Women's share of the people on Wikidata born each decade: a filled curve. Where the record
   // is thin the line is dashed (a rough estimate); where it's too thin to say, there's a gap.
+  // It's drawn in real pixels and redrawn when the track resizes. (A 1×1 drawing stretched to
+  // the track's width lost pieces of itself whenever the browser repainted part of it.)
   const shareY = (v: number) => 1 - Math.min(v, SHARE_TOP) / SHARE_TOP;
-  {
+  const hist = q<SVGSVGElement>('.tl-hist');
+  hist.insertAdjacentHTML('afterbegin', `<title>${t("Women's share of the people on Wikidata born in each decade")}</title>`);
+  q<HTMLElement>('.tl-parity-label').style.top = `${shareY(0.5) * 100}%`;
+  /** The curve's points as fractions of the track: [x, y, reliable], null for a gap. */
+  const sharePts: ([number, number, boolean] | null)[] = (() => {
     const { from, step, share, reliable } = opts.share;
+    return share.map((v, i) => {
+      const y = from + i * step + step / 2;
+      return v === null || y < min || y > max ? null : [xOf(y), shareY(v), reliable[i]];
+    });
+  })();
+  let drawnW = 0, drawnH = 0;
+  const drawShare = () => {
+    const W = track.clientWidth, H = track.clientHeight;
+    if (!W || !H || (W === drawnW && H === drawnH)) return;
+    drawnW = W; drawnH = H;
+    hist.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const P = (x: number, y: number) => `${(x * W).toFixed(1)},${(y * H).toFixed(1)}`;
     let fill = '', run: string[] = [], x0 = 0, x1 = 0;
     const line = { solid: '', dashed: '' };
     // The line is built from runs of one kind. A stretch between two decades is solid only if
@@ -87,36 +105,33 @@ export function createTimeline(root: HTMLElement, opts: {
     let seg: string[] = [], segKind: keyof typeof line = 'solid', prevOk = false;
     const endSeg = () => { if (seg.length > 1) line[segKind] += 'M' + seg.join('L'); seg = []; };
     const flush = () => {
-      if (run.length) fill += `M${x0},1L${run.join('L')}L${x1},1Z`;
+      if (run.length) fill += `M${P(x0, 1)}L${run.join('L')}L${P(x1, 1)}Z`;
       run = [];
       endSeg();
     };
-    share.forEach((v, i) => {
-      const y = from + i * step + step / 2;
-      if (v === null || y < min || y > max) return flush();
-      const x = xOf(y).toFixed(4), pt = `${x},${shareY(v).toFixed(4)}`;
-      if (!run.length) x0 = +x;
-      x1 = +x;
+    for (const p of sharePts) {
+      if (!p) { flush(); continue; }
+      const [x, y, ok] = p, pt = P(x, y);
+      if (!run.length) x0 = x;
+      x1 = x;
       run.push(pt);
       if (seg.length) {
-        const kind: keyof typeof line = prevOk && reliable[i] ? 'solid' : 'dashed';
+        const kind: keyof typeof line = prevOk && ok ? 'solid' : 'dashed';
         if (seg.length > 1 && kind !== segKind) { const last = seg[seg.length - 1]; endSeg(); seg = [last]; }
         segKind = kind;
       }
       seg.push(pt);
-      prevOk = reliable[i];
-    });
+      prevOk = ok;
+    }
     flush();
     q('.tl-share').setAttribute('d', line.solid);
     q('.tl-share-thin').setAttribute('d', line.dashed);
     q('.tl-share-fill').setAttribute('d', fill);
-    q<SVGSVGElement>('.tl-hist').setAttribute('viewBox', '0 0 1 1');
-    q<SVGSVGElement>('.tl-hist').insertAdjacentHTML('afterbegin', `<title>${t("Women's share of the people on Wikidata born in each decade")}</title>`);
-    const p = q('.tl-parity');
-    p.setAttribute('y1', String(shareY(0.5)));
-    p.setAttribute('y2', String(shareY(0.5)));
-    q<HTMLElement>('.tl-parity-label').style.top = `${shareY(0.5) * 100}%`;
-  }
+    const par = q('.tl-parity'), py = (shareY(0.5) * H).toFixed(1);
+    par.setAttribute('x2', String(W));
+    par.setAttribute('y1', py);
+    par.setAttribute('y2', py);
+  };
 
   // Ticks, thinned so labels never collide.
   const ticks = q<HTMLElement>('.tl-ticks');
@@ -279,7 +294,7 @@ export function createTimeline(root: HTMLElement, opts: {
   }
 
   reset.onclick = () => { from = min; to = max; update(); };
-  new ResizeObserver(placeTicks).observe(track);
+  new ResizeObserver(() => { placeTicks(); drawShare(); }).observe(track);
   update(false);
 
   return {
