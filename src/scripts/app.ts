@@ -58,7 +58,7 @@ const NOW = new Date().getFullYear();
 const ALT = { world: 0.006, raised: 0.03, dots: 0.0015, markers: 0.003 };
 const RAISE_MS = 700;
 
-/** Site-relative URL: the site may live under a subpath (e.g. GitHub Pages /mapamundi/). */
+/** Site-relative URL: the site may live under a subpath (e.g. a GitHub Pages project path). */
 const asset = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}/${path}`;
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;

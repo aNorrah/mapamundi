@@ -6,7 +6,7 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const CACHE = join(ROOT, 'scripts', '.cache');
 export const OUT = join(ROOT, 'public', 'data');
 
-const UA = 'mapamundi-prototype/0.1 (open-data research prototype)';
+const UA = 'mappa-non-fallax/0.1 (open-data research prototype)';
 
 export function readJSON<T = any>(path: string): T {
   return JSON.parse(readFileSync(path, 'utf8'));

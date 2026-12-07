@@ -32,7 +32,7 @@ const ERA_CAP = 500;
 const UNKNOWN_CAP = 100; // no birth year: kept, but only shown when the whole timeline is selected
 /** When a death year is missing: assume alive if born since 1926, else a lifespan of 80 years. */
 export const deathOrEstimate = (born: number, died: number | null) => died ?? (born >= 1926 ? new Date().getFullYear() : born + 80);
-const UA = 'mapamundi-prototype/0.1 (open-data research prototype)';
+const UA = 'mappa-non-fallax/0.1 (open-data research prototype)';
 
 const PREFIXES = `
 PREFIX wd: <http://www.wikidata.org/entity/>

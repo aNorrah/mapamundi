@@ -1,8 +1,8 @@
-# Mapamundi Prototype — Spec
+# Mappa Non Fallax — Spec
 
 A working demo of a "world seen through women's eyes" globe: a spinning globe that shows the legal limits women face in each country, notable women, and first-person stories. The goal is a **fundraising-grade proof of concept**: something a donor can click, built mostly from open data, cheap to run.
 
-> Working title. Get the Mappa Mundi team's OK before using their name or branding publicly.
+> Named *Mappa Non Fallax* ("the map that does not deceive") so it isn't mistaken for Sandi Toksvig's Mappa Mundi project, which inspired it and which it is not affiliated with.
 
 ---
 
