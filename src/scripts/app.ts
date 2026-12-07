@@ -45,7 +45,7 @@ type Gap = {
   unplaced: Record<string, number>; // women with that citizenship but no mapped birthplace
 };
 /** Years in which all women could vote: [from, to | null] spans; [] = never (see fetch-suffrage.ts). */
-type Suffrage = { meta: { source: string; url: string; lastYear: number }; countries: Record<string, [number, number | null][]> };
+type Suffrage = { meta: { source: string; url: string; firstYear: number; lastYear: number }; countries: Record<string, [number, number | null][]> };
 /** Things anyone can fix: well-known women with no article in the country's own language. */
 type Help = { wellKnown: number; languages: { code: string; name: string; missing: number; coverage: number; women: [string, string, string | null][] }[] };
 type Laws = {
@@ -143,7 +143,9 @@ const state = {
   selected: [] as string[], // up to two country ids; two means "compare"
   lowering: [] as string[], // just deselected: keep their dots up until the country has sunk
   span: { from: -2500, to: NOW, all: true } as Span, // the timeline's window
-  lawYear: lawsIndex.to as number | null, // the year of laws on the map (the timeline's ▼ marker)
+  lawYear: lawsIndex.to as number | null, // the year of laws on the map and in the panels
+  mapMode: 'laws' as 'laws' | 'vote', // what colours the countries: equality in law, or the vote
+  voteYear: null as number | null, // the year of the vote on the map, in 'vote' mode
 };
 
 // ---------------------------------------------------------------- time
@@ -316,17 +318,14 @@ new ResizeObserver(() => globe.width(el.clientWidth).height(el.clientHeight)).ob
 /** Legal equality score to colour a country by: the World Bank index in the timeline's law year. */
 function lawScore(f: Feature): number | undefined {
   if (voteMode()) {
-    // Before the World Bank's data (1970), the map shows the one right recorded much earlier:
-    // whether all women could vote. Teal = yes, red = no.
-    const v = voteAt(f.properties.id, state.span.to);
+    // Whether all women could vote in the marker's year. Teal = yes, red = no.
+    const v = state.voteYear === null ? null : voteAt(f.properties.id, state.voteYear);
     return v === null ? undefined : v ? 100 : 0;
   }
   const v = indexAt(f.properties.iso3, state.lawYear);
   return v === undefined ? undefined : Math.round(v);
 }
-/** No law data in the timeline's window: colour by the vote instead. */
-const voteMode = () => state.lawYear === null;
-const voteYear = () => Math.min(state.span.to, suffrage.meta.lastYear);
+const voteMode = () => state.mapMode === 'vote';
 globe
   .polygonsData(features)
   .polygonGeoJsonGeometry((f: any) => f.geometry)
@@ -367,7 +366,7 @@ function countryTooltip(f: Feature) {
         : t('Click to explore');
     const n = state.span.all ? womenTotal(id) : visibleCount(id);
     const lawLine = voteMode()
-      ? t(s === 100 ? 'In {y}, all women could vote' : 'In {y}, not all women could vote', { y: fmtYear(voteYear()) })
+      ? t(s === 100 ? 'In {y}, all women could vote' : 'In {y}, not all women could vote', { y: fmtYear(state.voteYear ?? 0) })
       : t('Legal equality {y}: {s}', { y: state.lawYear!, s: pctText(s) });
     const womenLine = t(state.span.all ? '{n} women on Wikidata' : '{n} women on the map alive then', { n: fmt(n) });
     const r = recorded(id);
@@ -600,14 +599,66 @@ overlaysReady = true;
 const legendTitle = $('#legend .legend-title');
 const legendScale = $('#legend .legend-scale');
 function showLawYear() {
-  const y = state.lawYear;
-  legendTitle.innerHTML = y === null
-    ? `${t('Could all women vote in {y}?', { y: fmtYear(voteYear()) })} <span class="muted">${t('(Lexical Index; laws from {y})', { y: lawsIndex.from })}</span>`
-    : `${t('Legal equality for women in {y}', { y })} <span class="muted">${t('(World Bank)')}</span>`;
-  legendScale.innerHTML = y === null ? `<span>${t('No')}</span><span>${t('Yes')}</span>` : [0, 50, 100].map(v => `<span>${pctOf(v)}</span>`).join('');
-  $('#legend').classList.toggle('vote', y === null);
+  const vote = voteMode();
+  const y = vote ? state.voteYear : state.lawYear;
+  legendTitle.innerHTML = vote
+    ? y === null
+      ? t('Could all women vote? No data for these years')
+      : `${t('Could all women vote in {y}?', { y: fmtYear(y) })} <span class="muted">(Lexical Index)</span>`
+    : y === null
+      ? t('No law data before {y}', { y: lawsIndex.from })
+      : `${t('Legal equality for women in {y}', { y })} <span class="muted">${t('(World Bank)')}</span>`;
+  legendScale.innerHTML = vote ? `<span>${t('No')}</span><span>${t('Yes')}</span>` : [0, 50, 100].map(v => `<span>${pctOf(v)}</span>`).join('');
+  $('#legend').classList.toggle('vote', vote);
+  $('#legend').classList.toggle('no-data', y === null);
+  mapButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.map === state.mapMode)));
 }
-showLawYear();
+const recolour = () => globe.polygonsData(globe.polygonsData());
+
+/** The ▼ marker in each mode: the years with data, and what happens when it moves. */
+const LAW_MARKER = {
+  from: lawsIndex.from,
+  to: lawsIndex.to,
+  label: (y: number) => t('Laws {y}', { y }),
+  aria: t('Year of laws shown on the map'),
+  onChange(year: number | null) {
+    state.lawYear = year;
+    recolour(); // law colours for the new year
+    showLawYear();
+    refreshLaw?.();
+    syncHash();
+  },
+};
+const VOTE_MARKER = {
+  from: suffrage.meta.firstYear,
+  to: suffrage.meta.lastYear,
+  label: (y: number) => t('Vote {y}', { y }),
+  aria: t('Year of the vote shown on the map'),
+  onChange(year: number | null) {
+    state.voteYear = year;
+    recolour();
+    showLawYear();
+    syncHash();
+  },
+};
+
+/** Flip the map between equality in law (World Bank, from 1970) and the vote (from 1789). */
+function setMapMode(mode: 'laws' | 'vote') {
+  if (mode === state.mapMode) return;
+  state.mapMode = mode;
+  if (mode === 'vote') state.voteYear = timeline.setMarker(VOTE_MARKER, state.voteYear ?? state.lawYear ?? state.span.to);
+  else {
+    const y = timeline.setMarker(LAW_MARKER, state.lawYear ?? state.voteYear ?? lawsIndex.to);
+    if (y !== null) state.lawYear = y;
+  }
+  recolour();
+  showLawYear();
+  refreshLaw?.();
+  syncHash();
+}
+const mapButtons = document.querySelectorAll<HTMLButtonElement>('[data-map]');
+mapButtons.forEach(b => (b.onclick = () => setMapMode(b.dataset.map as 'laws' | 'vote')));
+
 const timeline = createTimeline($('#timeline'), {
   min: timelineData.from,
   max: NOW,
@@ -624,22 +675,22 @@ const timeline = createTimeline($('#timeline'), {
     timeline.setCount(span.all
       ? t('Women are {p} of the people on Wikidata', { p: shareText(r) })
       : t('{n} women on the map alive · women are {p} of people on Wikidata born then', { n: fmt(n), p: shareText(r) }));
-    if (voteMode()) { globe.polygonsData(globe.polygonsData()); showLawYear(); }
+    // Laws only go back to 1970: in earlier years, flip the map to the vote.
+    if (state.mapMode === 'laws' && state.lawYear === null && span.from < lawsIndex.from) setMapMode('vote');
     refreshPanel?.();
     syncHash();
   },
-  law: {
-    from: lawsIndex.from,
-    to: lawsIndex.to,
-    onChange(year) {
-      state.lawYear = year;
-      globe.polygonsData(globe.polygonsData()); // law colours for the new year
-      showLawYear();
-      refreshLaw?.();
-      syncHash();
-    },
-  },
+  law: LAW_MARKER,
 });
+showLawYear();
+
+/** The year controls in a country panel: they move the ▼ marker when it shows laws. */
+function setPanelLawYear(year: number) {
+  if (state.mapMode === 'laws') return timeline.setLawYear(year);
+  state.lawYear = Math.min(lawsIndex.to, Math.max(lawsIndex.from, Math.round(year)));
+  refreshLaw?.();
+  syncHash();
+}
 
 timeline.setCount(t('Women are {p} of the people on Wikidata', { p: shareText(recorded(null)) }));
 
@@ -654,6 +705,10 @@ function syncHash() {
   if (state.selected.length) p.set('c', state.selected.join(','));
   if (!state.span.all) p.set('t', `${state.span.from},${state.span.to}`);
   if (state.lawYear !== null && state.lawYear !== lawsIndex.to) p.set('law', String(state.lawYear));
+  if (state.mapMode === 'vote') {
+    p.set('map', 'vote');
+    if (state.voteYear !== null && state.voteYear !== suffrage.meta.lastYear) p.set('vote', String(state.voteYear));
+  }
   if (state.card) p.set(state.card.startsWith('Q') ? 'w' : 's', state.card);
   if (lang !== 'en') p.set('lang', lang);
   const hash = p.toString().replace(/%2C/g, ',');
@@ -669,6 +724,11 @@ async function applyHash() {
     if (t?.length === 2 && t.every(Number.isFinite)) timeline.setSpan(t[0], t[1]);
     const law = Number(p.get('law'));
     if (p.has('law') && Number.isFinite(law)) timeline.setLawYear(law);
+    if (p.get('map') === 'vote') {
+      setMapMode('vote');
+      const vote = Number(p.get('vote'));
+      if (p.has('vote') && Number.isFinite(vote)) timeline.setLawYear(vote); // the marker is the vote's now
+    } else setMapMode('laws');
     const ids = (p.get('c') ?? '').split(',').filter(id => featureById.has(id));
     const story = stories.find(s => s.id === p.get('s'));
     if (story) return void openStory(story);
@@ -1315,8 +1375,8 @@ body.addEventListener('click', e => {
     if (w) openWoman(w);
   }
   if (t.dataset.story) openStory(stories.find(s => s.id === t.dataset.story)!);
-  if (t.dataset.lawStep) timeline.setLawYear(shownLawYear() + Number(t.dataset.lawStep));
-  if (t.dataset.lawYear) timeline.setLawYear(Number(t.dataset.lawYear));
+  if (t.dataset.lawStep) setPanelLawYear(shownLawYear() + Number(t.dataset.lawStep));
+  if (t.dataset.lawYear) setPanelLawYear(Number(t.dataset.lawYear));
   // Back returns to what's selected, or selects the card's own country if nothing is.
   if (t.dataset.back) state.selected.length ? showSelection() : select(t.dataset.back);
 });
@@ -1324,13 +1384,13 @@ body.addEventListener('click', e => {
 // Law year controls in the panel: the slider, and clicks on the score chart.
 body.addEventListener('input', e => {
   const t = e.target as HTMLInputElement;
-  if (t.matches('.law-range')) timeline.setLawYear(Number(t.value));
+  if (t.matches('.law-range')) setPanelLawYear(Number(t.value));
 });
 body.addEventListener('click', e => {
   const svg = (e.target as Element).closest('[data-law-chart]') as SVGSVGElement | null;
   if (!svg) return;
   const r = svg.getBoundingClientRect();
-  timeline.setLawYear(lawsIndex.from + ((e.clientX - r.left) / r.width) * (lawsIndex.to - lawsIndex.from));
+  setPanelLawYear(lawsIndex.from + ((e.clientX - r.left) / r.width) * (lawsIndex.to - lawsIndex.from));
 });
 
 if (location.hash.length > 1) await applyHash();

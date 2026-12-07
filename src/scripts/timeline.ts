@@ -5,8 +5,9 @@
  * drag the window itself to scrub through history, or click the track to jump there.
  * Behind it, a histogram shows how many women Wikidata remembers alive in each decade.
  *
- * A small marker (▼) above the track shows which year's laws the map is showing. It can be
- * dragged on its own, anywhere law data exists inside the window; the window's edges push it.
+ * A small marker (▼) above the track shows which year the map is coloured for: the year of laws,
+ * or of the vote (setMarker switches). It can be dragged on its own, anywhere that data exists
+ * inside the window; the window's edges push it.
  *
  * Thin pink lines mark events for the selected countries (the year women won the vote).
  *
@@ -23,6 +24,9 @@ type Histogram = { from: number; step: number; alive: number[] };
 const K = 60; // log offset in years: how much the most recent decades are spread out
 
 
+/** What the ▼ marker stands for: the years it can take, its label, and who hears it move. */
+export type Marker = { from: number; to: number; onChange: (year: number | null) => void; label?: (y: number) => string; aria?: string };
+
 export function createTimeline(root: HTMLElement, opts: {
   min: number;
   max: number;
@@ -30,9 +34,11 @@ export function createTimeline(root: HTMLElement, opts: {
   histogram: Histogram;
   onChange: (span: Span) => void;
   /** Years with law data, and what to do when the law year changes (null: none in the window). */
-  law: { from: number; to: number; onChange: (year: number | null) => void };
+  law: Marker;
 }) {
   const { min, max, minSpan } = opts;
+  let marker: Marker = opts.law;
+  const markLabel = (y: number) => (marker.label ? marker.label(y) : t('Laws {y}', { y }));
   const L0 = Math.log(K), L1 = Math.log(max - min + K);
   /** Year → position on the track, 0 (oldest) to 1 (now). */
   const xOf = (y: number) => 1 - (Math.log(max - y + K) - L0) / (L1 - L0);
@@ -95,10 +101,10 @@ export function createTimeline(root: HTMLElement, opts: {
   const isAll = () => from <= min + 0.5 && to >= max - 0.5;
 
   // ---- law year marker ----
-  let lawYear: number | null = opts.law.to;
+  let lawYear: number | null = marker.to;
   /** Law years available inside the window, or null if the window has none. */
   const lawRange = (): [number, number] | null => {
-    const a = Math.max(opts.law.from, Math.ceil(from)), b = Math.min(opts.law.to, Math.floor(to));
+    const a = Math.max(marker.from, Math.ceil(from)), b = Math.min(marker.to, Math.floor(to));
     return a <= b ? [a, b] : null;
   };
   function placeLaw(year: number | null, notify = true) {
@@ -107,12 +113,12 @@ export function createTimeline(root: HTMLElement, opts: {
     law.hidden = next === null;
     if (next !== null) {
       law.style.left = `${xOf(next) * 100}%`;
-      lawLabel.textContent = t('Laws {y}', { y: next });
+      lawLabel.textContent = markLabel(next);
       law.setAttribute('aria-valuenow', String(next));
     }
     if (next !== lawYear) {
       lawYear = next;
-      if (notify) opts.law.onChange(lawYear);
+      if (notify) marker.onChange(lawYear);
     }
   }
 
@@ -128,7 +134,7 @@ export function createTimeline(root: HTMLElement, opts: {
     hFrom.setAttribute('aria-valuetext', fmtYear(from));
     hTo.setAttribute('aria-valuenow', String(Math.round(to)));
     hTo.setAttribute('aria-valuetext', fmtYear(to));
-    placeLaw(lawYear ?? opts.law.to, notify); // the window's edges push the marker along
+    placeLaw(lawYear ?? marker.to, notify); // the window's edges push the marker along
     if (notify && !frame) {
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -213,11 +219,19 @@ export function createTimeline(root: HTMLElement, opts: {
     /** Set the law year from elsewhere (the country panel). If it's outside the window, the
      *  window slides to include it. */
     setLawYear(year: number) {
-      const y = Math.min(opts.law.to, Math.max(opts.law.from, Math.round(year)));
+      const y = Math.min(marker.to, Math.max(marker.from, Math.round(year)));
       if (y < from || y > to) { moveTo(y < from ? y : y - (to - from)); update(); }
       placeLaw(y); // announces the change if the year moved
     },
     get lawYear() { return lawYear; },
+    /** Make the marker stand for something else (laws or the vote), starting at `year`.
+     *  Returns the year it settled on (null if none fits the window). Doesn't call onChange. */
+    setMarker(m: Marker, year: number | null) {
+      marker = m;
+      law.setAttribute('aria-label', m.aria ?? t('Year of laws shown on the map'));
+      placeLaw(year, false);
+      return lawYear;
+    },
     /** Set the window (e.g. from a shared link). */
     setSpan(a: number, b: number) {
       from = clamp(Math.min(a, b), min, max - minSpan);

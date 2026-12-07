@@ -348,3 +348,10 @@ html[dir='rtl'] .area span:last-child, html[dir='rtl'] .share-row span:last-chil
   html[dir='rtl'] .panel { left: 0; right: 0; }
   html[dir='rtl'] .credits-link { right: 16px; }
 }
+
+/* ---------- the map's switch: equality in law, or the vote ---------- */
+.map-mode { display: flex; gap: 2px; padding: 2px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.05); border-radius: 99px; }
+.map-mode button { flex: 1; padding: 3px 10px; border: 0; border-radius: 99px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.map-mode button:hover { color: var(--fg); }
+.map-mode button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.14); color: var(--fg); }
+.legend.no-data .legend-bar, .legend.no-data .legend-scale { opacity: 0.25; }

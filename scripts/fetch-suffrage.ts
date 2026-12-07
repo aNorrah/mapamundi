@@ -22,11 +22,12 @@ const lines = readFileSync(file, 'utf8').trim().split('\n');
 
 const ids = new Set<string>(readJSON(join(OUT, 'countries.geojson')).features.map((f: any) => f.properties.id));
 const byCode = new Map<string, Map<number, boolean>>();
-let last = 0;
+let firstYear = Infinity, last = 0;
 for (const l of lines.slice(1)) {
   const cols = l.split(','); // entity names with commas are quoted, but sit before the columns we use
   const code = cols[cols.length - 3], year = Number(cols[cols.length - 2]), val = cols[cols.length - 1];
   if (!code || !Number.isFinite(year)) continue;
+  firstYear = Math.min(firstYear, year);
   last = Math.max(last, year);
   const m = byCode.get(code) ?? byCode.set(code, new Map()).get(code)!;
   m.set(year, val === 'Yes');
@@ -52,6 +53,7 @@ writeJSON('suffrage.json', {
     source: 'Lexical Index of Electoral Democracy (Skaaning et al.), via Our World in Data',
     url: 'https://ourworldindata.org/grapher/universal-suffrage-women-lexical',
     license: 'CC BY 4.0',
+    firstYear,
     lastYear: last,
     note: 'Years in which all women had the legal right to vote in national elections. Does not consider whether elections were held, or informal barriers.',
   },

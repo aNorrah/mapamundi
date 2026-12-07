@@ -31,7 +31,9 @@ export function setLang(l: Lang) {
   const p = new URLSearchParams(location.hash.slice(1));
   if (l === 'en') p.delete('lang'); else p.set('lang', l);
   const hash = p.toString().replace(/%2C/g, ',');
-  location.replace(hash ? `#${hash}` : location.pathname + location.search);
+  // Rewrite the address in place, then reload. (Navigating with location.replace and then
+  // reloading raced: the reload could win and bring back the old #lang.)
+  history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
   location.reload();
 }
 
@@ -128,6 +130,12 @@ const DICT: Record<string, [string, string]> = {
   'Show all time': ['نمایش همه زمان‌ها', 'ټول وختونه وښایه'],
   'today': ['امروز', 'نن'],
   'Laws {y}': ['قوانین {y}', 'قوانین {y}'],
+  'Vote {y}': ['رأی {y}', 'رایه {y}'],
+  'Vote': ['رأی', 'رایه'],
+  'What the map shows': ['آنچه نقشه نشان می‌دهد', 'نقشه څه ښيي'],
+  'Could all women vote? No data for these years': ['آیا همه زنان حق رأی داشتند؟ برای این سال‌ها داده‌ای نیست', 'ایا ټولو ښځو د رایې حق درلود؟ د دې کلونو لپاره معلومات نشته'],
+  'No law data before {y}': ['پیش از {y} داده قانون نیست', 'له {y} مخکې د قانون معلومات نشته'],
+  'Year of the vote shown on the map': ['سال رأی که روی نقشه نشان داده می‌شود', 'د رایې هغه کال چې پر نقشه ښودل کېږي'],
   'Start year': ['سال آغاز', 'د پیل کال'],
   'End year': ['سال پایان', 'د پای کال'],
   'Year of laws shown on the map': ['سال قوانینی که روی نقشه نشان داده می‌شود', 'د هغو قوانینو کال چې پر نقشه ښودل کېږي'],

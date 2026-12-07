@@ -55,6 +55,10 @@ import Base from '../layouts/Base.astro';
   </aside>
 
   <section class="legend" id="legend">
+    <div class="map-mode" role="group" aria-label="What the map shows">
+      <button data-map="laws" aria-pressed="true" data-i18n>Laws</button>
+      <button data-map="vote" aria-pressed="false" data-i18n>Vote</button>
+    </div>
     <div class="legend-title">Legal equality for women <span class="muted">(World Bank)</span></div>
     <div class="legend-bar"></div>
     <div class="legend-scale"><span>0%</span><span>50%</span><span>100%</span></div>
