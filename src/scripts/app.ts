@@ -10,6 +10,8 @@ type Feature = { properties: { id: string; iso3: string; a2: string | null; name
 type Woman = {
   id: string; area: string; name: string; desc: string | null;
   born: number | null; died: number | null; img: string | null; sl: number; lat: number; lng: number;
+  /** Which year Wikidata only knows to the century or decade: shown as "c. 1850". */
+  circa?: 'born' | 'died' | 'both';
 };
 type WomenIndex = {
   meta: { eraCap: number; note: string };
@@ -882,8 +884,9 @@ function closePanel() {
 }
 
 const lifespan = (w: Woman) => {
-  const y = (n: number | null) => (n === null ? '' : fmtYear(n));
-  return w.died !== null ? `${y(w.born)}–${y(w.died)}` : w.born !== null ? t('born {y}', { y: y(w.born) }) : '';
+  const y = (n: number | null, circa: boolean) => (n === null ? '?' : circa ? t('c. {y}', { y: fmtYear(n) }) : fmtYear(n));
+  const b = y(w.born, w.circa === 'born' || w.circa === 'both'), d = y(w.died, w.circa === 'died' || w.circa === 'both');
+  return w.died !== null ? `${b}–${d}` : w.born !== null ? t('born {y}', { y: b }) : '';
 };
 const commonsThumb = (file: string, w = 120) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}?width=${w}`;
 

@@ -22,7 +22,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJSON, OUT } from './lib.ts';
-import { ENDPOINT, PREFIXES, WOMEN, tsv, lit, qid, num, point, year, file, ukNation, featureFor } from './wikidata.ts';
+import { ENDPOINT, PREFIXES, WOMEN, tsv, lit, qid, num, point, file, ukNation, featureFor, wdate, lifeYears, type WDate } from './wikidata.ts';
 
 const CAP = 1000; // countries with fewer well-documented women than this get everyone
 /** Women kept per country per era (by birth year), so the past isn't crowded out. */
@@ -34,7 +34,7 @@ export const deathOrEstimate = (born: number, died: number | null) => died ?? (b
 
 /** Women born in a place with a country and coordinates. `extra` narrows it down. */
 const detailQuery = (extra: string) => `${PREFIXES}
-SELECT ?p ?c ?sl ?iso ?name ?desc ?born ?died ?img WHERE {
+SELECT ?p ?c ?sl ?iso ?name ?mul ?desc ?born ?bornPrec ?died ?diedPrec ?img WHERE {
   ${WOMEN}
   ?p wdt:P21 ?sex; wdt:P19 ?b; wikibase:sitelinks ?sl.
   ?p wdt:P31 wd:Q5.
@@ -42,9 +42,10 @@ SELECT ?p ?c ?sl ?iso ?name ?desc ?born ?died ?img WHERE {
   ?country wdt:P298 ?iso.
   ${extra}
   OPTIONAL { ?p rdfs:label ?name FILTER(LANG(?name)="en") }
+  OPTIONAL { ?p rdfs:label ?mul FILTER(LANG(?mul)="mul") }
   OPTIONAL { ?p schema:description ?desc FILTER(LANG(?desc)="en") }
-  OPTIONAL { ?p wdt:P569 ?born }
-  OPTIONAL { ?p wdt:P570 ?died }
+  OPTIONAL { ?p wdt:P569 ?born OPTIONAL { ?p p:P569/psv:P569 ?bv. ?bv wikibase:timeValue ?born; wikibase:timePrecision ?bornPrec } }
+  OPTIONAL { ?p wdt:P570 ?died OPTIONAL { ?p p:P570/psv:P570 ?dv. ?dv wikibase:timeValue ?died; wikibase:timePrecision ?diedPrec } }
   OPTIONAL { ?p wdt:P18 ?img }
 }`;
 
@@ -98,27 +99,52 @@ const rows = [
   ...(await tsv(detailQuery(`FILTER(?sl < 3) FILTER(?iso IN (${small.map(i => `"${i}"`).join(',')}))`), 'remaining women in smaller countries')),
 ];
 
+/**
+ * A woman has one row per combination of birthplace, date and label, so gather her dates from
+ * all her rows before choosing them (see lifeYears); the first birthplace that maps still wins.
+ */
+type Dates = { borns: WDate[]; dieds: WDate[] };
+const datesOf = (rs: Record<string, string>[]) => {
+  const out = new Map<string, Dates>();
+  for (const r of rs) {
+    const id = qid(r.p);
+    if (!id) continue;
+    const d = out.get(id) ?? out.set(id, { borns: [], dieds: [] }).get(id)!;
+    const b = wdate(r.born, r.bornPrec), x = wdate(r.died, r.diedPrec);
+    if (b) d.borns.push(b);
+    if (x) d.dieds.push(x);
+  }
+  return out;
+};
+const dates = datesOf(rows);
+
 const byFeature = new Map<string, any[]>();
 const seen = new Set<string>();
+let fixedDates = 0;
 for (const r of rows) {
   const id = qid(r.p), c = point(r.c), iso = lit(r.iso);
   if (!id || !c || !iso || seen.has(id)) continue; // first birthplace coordinate wins
   const fid = featureFor(iso, c[0], c[1]);
   if (!fid) continue;
   seen.add(id);
+  const desc = lit(r.desc), { borns, dieds } = dates.get(id)!;
+  const life = lifeYears(borns, dieds, desc);
+  if ((borns.length && life.born === null) || (dieds.length && life.died === null)) fixedDates++;
   const list = byFeature.get(fid) ?? byFeature.set(fid, []).get(fid)!;
   list.push({
     id,
-    name: lit(r.name) ?? id,
-    desc: lit(r.desc),
-    born: year(r.born),
-    died: year(r.died),
+    name: lit(r.name) ?? lit(r.mul) ?? id,
+    desc,
+    born: life.born,
+    died: life.died,
+    ...(life.circa && { circa: life.circa }),
     img: file(r.img),
     sl: num(r.sl),
     lat: Math.round(c[1] * 1000) / 1000,
     lng: Math.round(c[0] * 1000) / 1000,
   });
 }
+console.log(`  ${fixedDates} women had an impossible birth or death year dropped`);
 
 // ---------- 3. write ----------
 const dir = join(OUT, 'women');
@@ -154,14 +180,16 @@ writeJSON('women/index.json', index);
 const FROM = -2500, STEP = 10, NOW = new Date().getFullYear();
 const alive = new Array(Math.ceil((NOW - FROM) / STEP) + 1).fill(0);
 const counted = new Set<string>();
+const wellKnownDates = datesOf(wellKnown);
 let noYear = 0;
 for (const r of wellKnown) {
   const id = qid(r.p);
   if (!id || counted.has(id)) continue;
   counted.add(id);
-  const born = year(r.born);
+  const { borns, dieds } = wellKnownDates.get(id)!;
+  const { born, died } = lifeYears(borns, dieds, lit(r.desc));
   if (born === null || born < FROM) { noYear++; continue; }
-  const end = Math.min(NOW, deathOrEstimate(born, year(r.died)));
+  const end = Math.min(NOW, deathOrEstimate(born, died));
   for (let i = Math.floor((born - FROM) / STEP); i <= Math.floor((end - FROM) / STEP); i++) alive[i]++;
 }
 writeJSON('timeline.json', {

@@ -4,6 +4,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { CACHE, cached, readJSON, OUT } from './lib.ts';
 
 export const ENDPOINT = 'https://qlever.dev/api/wikidata';
@@ -13,6 +14,8 @@ const UA = 'mappa-non-fallax/0.1 (open-data research prototype)';
 export const PREFIXES = `
 PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX psv: <http://www.wikidata.org/prop/statement/value/>
 PREFIX wikibase: <http://wikiba.se/ontology#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX schema: <http://schema.org/>`;
@@ -32,7 +35,9 @@ export async function tsv(query: string, label: string): Promise<Record<string, 
     const head = lines[0].split('\t').map(h => h.replace(/^\?/, ''));
     return lines.slice(1).map(l => Object.fromEntries(l.split('\t').map((v, i) => [head[i], v])));
   };
-  const cacheFile = join(CACHE, `wd-${label.replace(/\W+/g, '-')}.tsv`);
+  // The query's hash is part of the name, so changing a query never reads an old answer.
+  const hash = createHash('sha1').update(query).digest('hex').slice(0, 8);
+  const cacheFile = join(CACHE, `wd-${label.replace(/\W+/g, '-')}-${hash}.tsv`);
   if (!process.env.REFRESH && existsSync(cacheFile) && Date.now() - statSync(cacheFile).mtimeMs < 86_400_000) {
     const rows = parse(readFileSync(cacheFile, 'utf8'));
     console.log(`  ${label}: ${rows.length} rows (cached)`);
@@ -83,6 +88,52 @@ export const year = (v?: string) => {
   const m = (lit(v) ?? v)?.match(/^(-?)0*(\d+)-/); // dates come unquoted: 1775-12-16T00:00:00Z
   return m ? Number(m[1] + m[2]) : null;
 };
+
+// ---------- life dates ----------
+/** A Wikidata date: its year and precision (7 century, 8 decade, 9 year, 10 month, 11 day). */
+export type WDate = { year: number; prec: number };
+export const wdate = (t?: string, p?: string): WDate | null => {
+  const y = year(t);
+  if (y === null) return null;
+  const prec = num(p);
+  return { year: y, prec: Number.isFinite(prec) ? prec : 9 };
+};
+/**
+ * Occupations that put a woman in the modern era. A birth year in the first centuries AD next to
+ * one of these is a typo on Wikidata ("American actress", born 16), not an ancient actress.
+ */
+const MODERN = /\b(actress|actor|singer|film|television|tv|youtuber|rapper|pop|model|journalist|photographer|footballer|soccer|tennis|basketball|volleyball|handball|swimmer|cyclist|sprinter|athlete|racing driver|astronaut|blogger|influencer|businesswoman|engineer|cricketer|golfer|skier|skater|boxer|wrestler)\b/i;
+const OLDEST = 122; // the longest documented human life
+/**
+ * Birth and death years to show, from every best-ranked value Wikidata gives (most precise wins).
+ * Wikidata writes "19th century" as 1801 or 1900 and "20th century" as 1999 or 2000, so taking
+ * those as exact years invents 198-year lives and deaths before births. Dates vaguer than a year
+ * become the middle of their century or decade, marked as circa. Then the obvious errors go:
+ * a death before birth or a life over 122 years drops the vaguer date (both if equally precise),
+ * a birth after this year is dropped, and so is a birth before 500 AD for a modern occupation.
+ */
+export function lifeYears(borns: WDate[], dieds: WDate[], desc: string | null, now = new Date().getFullYear()) {
+  const best = (ds: WDate[]) => ds.reduce<WDate | null>((a, d) => (!a || d.prec > a.prec ? d : a), null);
+  const fix = (d: WDate | null) => {
+    if (!d) return null;
+    if (d.prec >= 9) return { year: d.year, prec: d.prec, circa: false };
+    if (d.prec === 8) return { year: Math.trunc(d.year / 10) * 10 + 5, prec: 8, circa: true };
+    // century (or vaguer): 1801, 1850 and 1900 are all the 19th century; -350 and -400 the 4th BCE
+    const c = d.year > 0 ? Math.floor((d.year - 1) / 100) : -Math.ceil(-d.year / 100);
+    return { year: c * 100 + 50, prec: 7, circa: true };
+  };
+  let b = fix(best(borns)), d = fix(best(dieds));
+  if (b && b.year > now) b = null;
+  if (d && d.year > now) d = null;
+  if (b && b.year > 0 && b.year < 500 && desc && MODERN.test(desc)) b = null;
+  if (b && d && (d.year < b.year || d.year - b.year > OLDEST)) {
+    if (b.prec > d.prec) d = null;
+    else if (d.prec > b.prec) b = null;
+    else b = d = null;
+  }
+  return { born: b?.year ?? null, died: d?.year ?? null, circa: b?.circa ? (d?.circa ? 'both' : 'born') : d?.circa ? 'died' : null };
+}
+
 export const file = (v?: string) => {
   const m = v?.match(/Special:FilePath\/([^>]+)>/);
   return m ? decodeURIComponent(m[1]) : null;
