@@ -3,7 +3,9 @@
  *
  * It starts at "all time". Drag either handle to narrow the window (down to `minSpan` years),
  * drag the window itself to scrub through history, or click the track to jump there.
- * Behind it, a histogram shows how many women Wikidata remembers alive in each decade.
+ * Behind it, a filled curve shows women's share of the people Wikidata records as born in each
+ * decade; the dashed line is parity, 50%. A raw count would only rise with the size of the
+ * record, while the share shows who was remembered. Hovering the track reads out that decade.
  *
  * A small marker (▼) above the track shows which year the map is coloured for: the year of laws,
  * or of the vote (setMarker switches). It can be dragged on its own, anywhere that data exists
@@ -14,12 +16,16 @@
  * The axis is logarithmic in "years before now", so recent centuries get room: on a straight
  * line, 4,500 years would squeeze the whole 20th century into a few pixels.
  */
-import { t, fmtYear } from './i18n';
+import { t, fmt, fmtYear, digits } from './i18n';
 export { fmtYear };
 
 export type Span = { from: number; to: number; all: boolean };
 
-type Histogram = { from: number; step: number; alive: number[] };
+/** Women's share (0–1) of the people on Wikidata born in each decade; null where too few are
+ *  recorded. `reliable` is false where the share is a rough estimate pooled from nearby decades. */
+export type Share = { from: number; step: number; share: (number | null)[]; people: number[]; reliable: boolean[] };
+
+const SHARE_TOP = 0.6; // the share line's scale: 0 at the bottom of the track, 60% at the top
 
 const K = 60; // log offset in years: how much the most recent decades are spread out
 
@@ -31,7 +37,7 @@ export function createTimeline(root: HTMLElement, opts: {
   min: number;
   max: number;
   minSpan: number;
-  histogram: Histogram;
+  share: Share;
   onChange: (span: Span) => void;
   /** Years with law data, and what to do when the law year changes (null: none in the window). */
   law: Marker;
@@ -54,7 +60,8 @@ export function createTimeline(root: HTMLElement, opts: {
     <div class="tl-track" dir="ltr">
       <div class="tl-law" role="slider" tabindex="0" aria-label="${t('Year of laws shown on the map')}"><span class="tl-law-label"></span></div>
       <div class="tl-marks" aria-hidden="true"></div>
-      <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-hist-all"/></svg>
+      <svg class="tl-hist" preserveAspectRatio="none" aria-hidden="true"><path class="tl-share-fill"/><line class="tl-parity" x1="0" x2="1"/><path class="tl-share"/><path class="tl-share-thin"/><line class="tl-hover" y1="0" y2="1"/></svg>
+      <span class="tl-parity-label" aria-hidden="true">${digits('50%')}</span>
       <div class="tl-window">
         <div class="tl-handle tl-from" role="slider" tabindex="0" aria-label="${t('Start year')}"></div>
         <div class="tl-handle tl-to" role="slider" tabindex="0" aria-label="${t('End year')}"></div>
@@ -67,21 +74,47 @@ export function createTimeline(root: HTMLElement, opts: {
   const law = q<HTMLElement>('.tl-law'), lawLabel = q<HTMLElement>('.tl-law-label');
   const label = q<HTMLElement>('.tl-label'), count = q<HTMLElement>('.tl-count'), reset = q<HTMLButtonElement>('.tl-reset');
 
-  // Histogram: women alive per decade, on a log scale so the thin early centuries still show.
+  // Women's share of the people on Wikidata born each decade: a filled curve. Where the record
+  // is thin the line is dashed (a rough estimate); where it's too thin to say, there's a gap.
+  const shareY = (v: number) => 1 - Math.min(v, SHARE_TOP) / SHARE_TOP;
   {
-    const { from, step, alive } = opts.histogram;
-    const top = Math.log10(1 + Math.max(...alive));
-    let d = 'M0,1';
-    alive.forEach((n, i) => {
-      const y = from + i * step;
-      if (y < min || y > max) return;
-      d += `L${xOf(y).toFixed(4)},${(1 - Math.log10(1 + n) / top).toFixed(4)}`;
+    const { from, step, share, reliable } = opts.share;
+    let fill = '', run: string[] = [], x0 = 0, x1 = 0;
+    const line = { solid: '', dashed: '' };
+    // The line is built from runs of one kind. A stretch between two decades is solid only if
+    // both stand on their own; otherwise it's dashed.
+    let seg: string[] = [], segKind: keyof typeof line = 'solid', prevOk = false;
+    const endSeg = () => { if (seg.length > 1) line[segKind] += 'M' + seg.join('L'); seg = []; };
+    const flush = () => {
+      if (run.length) fill += `M${x0},1L${run.join('L')}L${x1},1Z`;
+      run = [];
+      endSeg();
+    };
+    share.forEach((v, i) => {
+      const y = from + i * step + step / 2;
+      if (v === null || y < min || y > max) return flush();
+      const x = xOf(y).toFixed(4), pt = `${x},${shareY(v).toFixed(4)}`;
+      if (!run.length) x0 = +x;
+      x1 = +x;
+      run.push(pt);
+      if (seg.length) {
+        const kind: keyof typeof line = prevOk && reliable[i] ? 'solid' : 'dashed';
+        if (seg.length > 1 && kind !== segKind) { const last = seg[seg.length - 1]; endSeg(); seg = [last]; }
+        segKind = kind;
+      }
+      seg.push(pt);
+      prevOk = reliable[i];
     });
-    d += 'L1,1Z';
-    const svg = q<SVGSVGElement>('.tl-hist');
-    svg.setAttribute('viewBox', '0 0 1 1');
-    q('.tl-hist-all').setAttribute('d', d);
-    svg.insertAdjacentHTML('afterbegin', `<title>${t('Women on Wikidata alive in each decade (log scale)')}</title>`);
+    flush();
+    q('.tl-share').setAttribute('d', line.solid);
+    q('.tl-share-thin').setAttribute('d', line.dashed);
+    q('.tl-share-fill').setAttribute('d', fill);
+    q<SVGSVGElement>('.tl-hist').setAttribute('viewBox', '0 0 1 1');
+    q<SVGSVGElement>('.tl-hist').insertAdjacentHTML('afterbegin', `<title>${t("Women's share of the people on Wikidata born in each decade")}</title>`);
+    const p = q('.tl-parity');
+    p.setAttribute('y1', String(shareY(0.5)));
+    p.setAttribute('y2', String(shareY(0.5)));
+    q<HTMLElement>('.tl-parity-label').style.top = `${shareY(0.5) * 100}%`;
   }
 
   // Ticks, thinned so labels never collide.
@@ -166,7 +199,7 @@ export function createTimeline(root: HTMLElement, opts: {
     else {
       // From "all time", a click on the track starts a 100-year window there; otherwise the
       // window jumps to centre on the click (or is grabbed where it was clicked).
-      if (isAll()) { from = clamp(y - minSpan / 2, min, max - minSpan); to = from + minSpan; }
+      if (isAll()) { const w = Math.max(minSpan, 100); from = clamp(y - w / 2, min, max - w); to = from + w; }
       else if (t !== win) moveTo(y - (to - from) / 2);
       drag = { kind: 'move', grab: y - from };
       update();
@@ -195,6 +228,38 @@ export function createTimeline(root: HTMLElement, opts: {
   law.addEventListener('keydown', e => {
     const d = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : 0;
     if (d && lawYear !== null) { placeLaw(lawYear + d); e.preventDefault(); }
+  });
+  // Hover: a hairline, and the numbers for that decade in place of the window's summary.
+  const hover = q<SVGLineElement>('.tl-hover');
+  let countText = '';
+  const decadeText = (y: number) => {
+    const d = Math.floor(y / 10) * 10;
+    const s = opts.share;
+    const i = Math.floor((d - s.from) / s.step);
+    const sh = s.share[i], n = fmt(s.people[i] ?? 0);
+    const p = sh == null ? '' : digits(`${Math.round(sh * 100)}%`);
+    const text = !s.people[i]
+      ? t('Wikidata records no one born in these years')
+      : sh == null
+      ? t('Wikidata records only {n} people born in these years, too few to tell the share', { n })
+      : s.reliable[i]
+        ? t('Women are {p} of the {n} people on Wikidata born in these years', { p, n })
+        : t('Women are roughly {p} of the people on Wikidata born around then. Wikidata records only {n} born in these years, too few to be sure', { p, n });
+    return `${fmtYear(d)}–${fmtYear(d + 9)} · ${text}`;
+  };
+  track.addEventListener('pointermove', e => {
+    if (drag || lawDrag || e.pointerType === 'touch') return;
+    const x = Math.min(1, Math.max(0, xAt(e)));
+    hover.setAttribute('x1', String(x));
+    hover.setAttribute('x2', String(x));
+    hover.style.display = 'inline';
+    count.textContent = decadeText(yearAt(x));
+    count.classList.add('hovering');
+  });
+  track.addEventListener('pointerleave', () => {
+    hover.style.display = 'none';
+    count.textContent = countText;
+    count.classList.remove('hovering');
   });
   const end = () => { drag = null; };
   track.addEventListener('pointerup', end);
@@ -246,6 +311,6 @@ export function createTimeline(root: HTMLElement, opts: {
         .join('');
     },
     /** Show how many of something are in the window, next to the years. */
-    setCount(text: string) { count.textContent = text; },
+    setCount(text: string) { countText = text; if (!count.classList.contains('hovering')) count.textContent = text; },
   };
 }

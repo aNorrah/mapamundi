@@ -1,7 +1,7 @@
 import Globe from 'globe.gl';
 import { CanvasTexture } from 'three';
 import { createDaylight, type Light } from './daylight';
-import { createTimeline, type Span } from './timeline';
+import { createTimeline, type Span, type Share } from './timeline';
 import { t, fmt, fmtYear, digits, lang, rtl, tag, LANGS, setLang, countryName, type Lang } from './i18n';
 
 // ---------------------------------------------------------------- types
@@ -370,7 +370,7 @@ function countryTooltip(f: Feature) {
       : t('Legal equality {y}: {s}', { y: state.lawYear!, s: pctText(s) });
     const womenLine = t(state.span.all ? '{n} women on Wikidata' : '{n} women on the map alive then', { n: fmt(n) });
     const r = recorded(id);
-    const shareLine = r.share !== null && r.w + r.m >= 20 ? `<br>${t(state.span.all ? 'Women are {p} of people recorded' : 'Women are {p} of people recorded as born then', { p: shareText(r) })}` : '';
+    const shareLine = r.share !== null && r.w + r.m >= 20 ? `<br>${t(state.span.all ? 'Women are {p} of the people on Wikidata' : 'Women are {p} of the people on Wikidata born in these years', { p: shareText(r) })}` : '';
     return `<div class="globe-tooltip"><b>${esc(nameOf(id))}</b>${s !== undefined ? `<br>${lawLine}` : ''}${n ? `<br>${womenLine}` : ''}${shareLine}<br><span style="color:#ff6fa8">${hint}</span></div>`;
 }
 function hoverCountry(f: Feature | null) {
@@ -659,11 +659,45 @@ function setMapMode(mode: 'laws' | 'vote') {
 const mapButtons = document.querySelectorAll<HTMLButtonElement>('[data-map]');
 mapButtons.forEach(b => (b.onclick = () => setMapMode(b.dataset.map as 'laws' | 'vote')));
 
+/** Women's share of everyone on Wikidata born in each decade, worldwide. Where a decade has
+ *  few people, neighbouring decades are pooled until there are enough to say anything. */
+function shareByDecade(): Share {
+  const step = gap.meta.step;
+  let start = Infinity, end = -Infinity;
+  for (const c of Object.values(gap.countries)) {
+    if (!c.w || c.start === undefined) continue;
+    start = Math.min(start, c.start);
+    end = Math.max(end, c.start + c.w.length * step);
+  }
+  const n = Math.max(0, Math.round((end - start) / step));
+  const w = new Array(n).fill(0), m = new Array(n).fill(0);
+  for (const c of Object.values(gap.countries)) {
+    if (!c.w || !c.m || c.start === undefined) continue;
+    const o = Math.round((c.start - start) / step);
+    c.w.forEach((v, i) => (w[o + i] += v));
+    c.m.forEach((v, i) => (m[o + i] += v));
+  }
+  // A decade with 200+ people stands on its own. Below that it's pooled with its neighbours
+  // (at most ±10 decades) into a rough estimate, drawn dashed; under 30 even pooled, no share.
+  const MIN = 200, LOW = 30, REACH = 10;
+  const people = w.map((v, i) => v + m[i]);
+  const reliable = people.map(n => n >= MIN);
+  const share = w.map((_, i) => {
+    let a = w[i], b = m[i];
+    for (let k = 1; a + b < MIN && k <= REACH; k++) {
+      a += (w[i - k] ?? 0) + (w[i + k] ?? 0);
+      b += (m[i - k] ?? 0) + (m[i + k] ?? 0);
+    }
+    return a + b >= LOW ? a / (a + b) : null;
+  });
+  return { from: start, step, share, people, reliable };
+}
+
 const timeline = createTimeline($('#timeline'), {
   min: timelineData.from,
   max: NOW,
-  minSpan: 100,
-  histogram: timelineData,
+  minSpan: 30, // about a generation
+  share: shareByDecade(),
   onChange(span) {
     state.span = span;
     filterDots();
@@ -674,7 +708,7 @@ const timeline = createTimeline($('#timeline'), {
     const r = recorded(null);
     timeline.setCount(span.all
       ? t('Women are {p} of the people on Wikidata', { p: shareText(r) })
-      : t('{n} women on the map alive · women are {p} of people on Wikidata born then', { n: fmt(n), p: shareText(r) }));
+      : t('{n} women on the map alive · Women are {p} of the people on Wikidata born in these years', { n: fmt(n), p: shareText(r) }));
     // Laws only go back to 1970: in earlier years, flip the map to the vote.
     if (state.mapMode === 'laws' && state.lawYear === null && span.from < lawsIndex.from) setMapMode('vote');
     refreshPanel?.();

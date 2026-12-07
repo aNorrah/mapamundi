@@ -241,7 +241,13 @@ body.panel-open .timeline { right: calc(min(420px, 100vw - 32px) + 32px); }
 .tl-reset:hover { border-color: var(--rose); }
 .tl-track { position: relative; height: 34px; margin-top: 20px; cursor: pointer; touch-action: none; }
 .tl-hist { position: absolute; inset: 0; width: 100%; height: 100%; }
-.tl-hist-all { fill: rgba(255, 195, 111, 0.28); stroke: rgba(255, 195, 111, 0.6); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.tl-share-fill { fill: rgba(255, 111, 168, 0.18); }
+.tl-share { fill: none; stroke: var(--rose); stroke-width: 1.75px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.tl-share-thin { fill: none; stroke: var(--rose); stroke-width: 1.5px; stroke-dasharray: 2 3; opacity: 0.8; vector-effect: non-scaling-stroke; }
+.tl-parity { stroke: rgba(255, 111, 168, 0.45); stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.tl-hover { display: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.tl-parity-label { position: absolute; left: 18px; transform: translateY(-110%); font-size: 9px; line-height: 1; color: var(--rose); opacity: 0.8; pointer-events: none; }
+.tl-count.hovering { color: var(--fg); }
 .tl-window {
   position: absolute; top: -2px; bottom: -2px; min-width: 6px;
   border: 1.5px solid rgba(255, 255, 255, 0.35); border-radius: 6px; background: rgba(255, 255, 255, 0.04); cursor: grab;
