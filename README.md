@@ -1,4 +1,4 @@
-# Mappa Non Fallax
+# Mappa^Non^Fallax
 
 **Live:** https://anorrah.github.io/mapamundi/
 
